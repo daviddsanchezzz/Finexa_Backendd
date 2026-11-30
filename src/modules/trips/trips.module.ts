@@ -13,5 +13,6 @@ import { CurrencyModule } from '../currency/currency.module';
   imports: [PrismaModule, NotificationsModule, TransactionsModule, CurrencyModule],
   controllers: [TripsController],
   providers: [TripsService, AerodataboxService, TripsRemindersScheduler, BookingExtractService],
+  exports: [TripsService, BookingExtractService],
 })
 export class TripsModule {}
