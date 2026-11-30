@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { mergePlanItem, registerTripTools } from './trips.tools';
+import { mergePlanItem, registerTripTools, withTransportTimes } from './trips.tools';
 
 async function connect(trips: Record<string, jest.Mock>, bookingExtract: any = {}) {
   const server = new McpServer({ name: 't', version: '1' });
@@ -77,5 +77,24 @@ describe('herramientas MCP de viajes', () => {
     expect(m.startAt).toBe('2027-01-03T09:00:00.000Z');
     expect(m.date).toBeUndefined();
     expect(m.startTime).toBeUndefined();
+  });
+
+  it('transportes: copia startAt/endAt a depAt/arrAt y respeta los explícitos', () => {
+    const dto = withTransportTimes({ type: 'transport_destination', startAt: 'A', endAt: 'B', destinationTransportDetails: { mode: 'car', fromName: 'Mataró' } });
+    expect(dto.destinationTransportDetails).toMatchObject({ mode: 'car', fromName: 'Mataró', depAt: 'A', arrAt: 'B' });
+    const keep = withTransportTimes({ startAt: 'A', destinationTransportDetails: { mode: 'bus', depAt: 'X' } });
+    expect(keep.destinationTransportDetails.depAt).toBe('X');
+    expect(withTransportTimes({ type: 'activity' })).toEqual({ type: 'activity' });
+  });
+
+  it('add_plan_item de un transporte guarda origen, destino y horas', async () => {
+    const addPlanItem = jest.fn().mockResolvedValue({ id: 1 });
+    const c = await connect({ addPlanItem });
+    const r = await call(c, 'add_plan_item', {
+      tripId: 1, type: 'transport_destination', title: 'Coche', startAt: '2027-01-01T08:00:00+01:00', endAt: '2027-01-01T12:00:00+01:00',
+      destinationTransportDetails: { mode: 'car', fromName: 'Mataró', toName: 'Andorra' },
+    });
+    expect(r.isError).toBe(false);
+    expect(addPlanItem.mock.calls[0][2].destinationTransportDetails).toMatchObject({ mode: 'car', fromName: 'Mataró', toName: 'Andorra', depAt: '2027-01-01T08:00:00+01:00', arrAt: '2027-01-01T12:00:00+01:00' });
   });
 });
