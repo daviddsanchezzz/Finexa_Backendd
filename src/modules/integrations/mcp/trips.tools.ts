@@ -110,6 +110,24 @@ export function mergePlanItem(existing: any, patch: Record<string, any>): Record
   return merged;
 }
 
+/**
+ * En transportes (type=transport_destination/transport_local), la app lee origen, destino y horas de
+ * `destinationTransportDetails`, no de las horas del elemento. Si el cliente solo envía startAt/endAt,
+ * se copian a depAt/arrAt para que el formulario de edición no quede vacío.
+ */
+export function withTransportTimes<T extends Record<string, any>>(dto: T): T {
+  const td = dto.destinationTransportDetails;
+  if (!td || typeof td !== 'object') return dto;
+  return {
+    ...dto,
+    destinationTransportDetails: {
+      ...td,
+      depAt: td.depAt ?? dto.startAt ?? dto.startTime ?? undefined,
+      arrAt: td.arrAt ?? dto.endAt ?? dto.endTime ?? undefined,
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Esquemas zod (lo que ve el modelo)
 // ---------------------------------------------------------------------------
@@ -178,7 +196,19 @@ const planItemFields = {
   metadata: z.record(z.string(), z.any()).optional(),
   accommodationDetails: accommodationDetails.optional().describe('Solo para type=accommodation'),
   flightDetails: z.record(z.string(), z.any()).optional().describe('Solo para type=flight (aerolínea, número, aeropuertos, horas…)'),
-  destinationTransportDetails: z.record(z.string(), z.any()).optional().describe('Solo para transport_destination; requiere "mode"'),
+  destinationTransportDetails: z
+    .object({
+      mode: z.enum(['train', 'bus', 'car', 'ferry', 'other']).describe('Obligatorio. Los vuelos van como type=flight'),
+      fromName: z.string().optional().describe('Origen (ciudad o lugar)'),
+      toName: z.string().optional().describe('Destino (ciudad o lugar)'),
+      depAt: dateStr.optional().describe('Salida; por defecto startAt'),
+      arrAt: dateStr.optional().describe('Llegada; por defecto endAt'),
+      company: z.string().optional(),
+      bookingRef: z.string().optional(),
+      metadata: z.record(z.string(), z.any()).optional(),
+    })
+    .optional()
+    .describe('Para type=transport_destination o transport_local: modo, origen, destino y horas'),
   attachments: z
     .array(z.object({ kind: z.string(), url: z.string(), filename: z.string().optional(), mimeType: z.string().optional(), sizeBytes: z.number().int().optional() }))
     .optional(),
@@ -262,7 +292,7 @@ export function registerTripTools(server: McpServer, ctx: TripToolsContext) {
 
   // ===== Plan =====
   tool('add_plan_item', 'Añadir al plan', 'Añade un elemento al plan del viaje (vuelo, alojamiento, actividad, restaurante, gasto…).', { tripId, ...planItemFields }, WRITE, async ({ tripId: tid, ...rest }) =>
-    trips.addPlanItem(userId, tid, await toDto(CreateTripPlanItemDto, rest)),
+    trips.addPlanItem(userId, tid, await toDto(CreateTripPlanItemDto, withTransportTimes(rest))),
   );
   tool(
     'update_plan_item',
@@ -278,7 +308,7 @@ export function registerTripTools(server: McpServer, ctx: TripToolsContext) {
       const detail: any = await trips.getTripDetail(userId, tid);
       const existing = (detail.planItems ?? []).find((p: any) => p.id === planItemId);
       if (!existing) throw new BadRequestException('Elemento del plan no encontrado en ese viaje');
-      const merged = mergePlanItem(existing, patch);
+      const merged = withTransportTimes(mergePlanItem(existing, patch));
       return trips.updatePlanItem(userId, tid, planItemId, await toDto(CreateTripPlanItemDto, merged));
     },
   );
