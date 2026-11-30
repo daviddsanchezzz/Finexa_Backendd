@@ -16,10 +16,20 @@ galería, contactos, maleta, compañeros, gastos vinculados y exportación a PDF
 | `FINEXA_MCP_USER_EMAIL` | Email del usuario de Finexa en cuyo nombre actúan las herramientas. |
 | `OPENAI_API_KEY` | Opcional; solo para `extract_booking_from_text` (igual que la app). |
 
+## Autenticación (dos vías)
+
+- **Token fijo** `Authorization: Bearer <FINEXA_MCP_TOKEN>`: para Claude Code y `curl`.
+- **OAuth 2.1 (sin estado)**: la app de Claude (web/móvil) solo admite OAuth. El servidor publica
+  `/.well-known/oauth-protected-resource` y `/.well-known/oauth-authorization-server`, registro dinámico de
+  clientes (`/oauth/register`), `/oauth/authorize` (pide el `FINEXA_MCP_TOKEN` como contraseña, PKCE S256
+  obligatorio) y `/oauth/token` (access 1 h, refresh 90 días). Solo se aceptan redirect URIs de claude.ai /
+  claude.com y localhost. Todo va firmado con HMAC derivado de `FINEXA_MCP_TOKEN`: rotarlo revoca todas las sesiones.
+  Opcional: `PUBLIC_BASE_URL` para fijar la URL pública si el proxy no envía `X-Forwarded-*`.
+
 ## Conectar desde Claude
 
-Ajustes → Conectores → Añadir conector personalizado → URL `https://<backend>/mcp`, cabecera
-`Authorization: Bearer <token>`. En Claude Code:
+App de Claude: Ajustes → Conectores → Añadir conector personalizado → URL `https://<backend>/mcp` →
+Conectar; se abrirá una página de Finexa donde pegas el `FINEXA_MCP_TOKEN`. En Claude Code:
 
 ```bash
 claude mcp add --transport http finexa-trips https://<backend>/mcp --header "Authorization: Bearer <token>"
