@@ -1,13 +1,18 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { DateTime } from "luxon";
 import { PrismaService } from "src/common/prisma/prisma.service";
 import { MonthDataDto } from "./dto/month-data.dto";
+import { InvestmentsService } from "../investments/investments.service";
 
 // Todos los usuarios de hoy son de España. Sin un campo de zona horaria por
 // usuario, usamos esta como aproximación — mejor que UTC puro, que descuadra
 // sistemáticamente cualquier movimiento entre las 00:00 y la 01:00-02:00 hora
 // local del día 1 o del último día de mes (se cuenta en el mes equivocado).
 const APP_TIMEZONE = "Europe/Madrid";
+
+// `createdBy` de los cierres que crea o recalcula el proceso automático (un usuario real nunca tiene id 0).
+// Una edición manual (upsert) lo sustituye por el id del usuario, y desde ese momento el cierre ya no se recalcula.
+export const AUTO_CLOSE_BY = 0;
 
 // `monthStart` solo se usa para identificar QUÉ mes calendario es (su año y
 // mes en UTC, que el cron ya calcula de forma correcta); el rango real que
@@ -23,13 +28,15 @@ export function monthRangeLocal(monthStart: Date, zone: string = APP_TIMEZONE) {
 }
 
 /**
- * ¿Esta fila la creó el cierre automático (día 1, 05:00 Madrid) y nadie la ha tocado desde entonces?
+ * ¿Es un cierre automático que se puede recalcular? Los creados desde ahora llevan `createdBy = 0`;
+ * los anteriores se reconocen por haberse creado el día 1 a las 05:00 (Madrid) sin editar.
  * Solo esas filas se pueden recalcular en la segunda pasada: una fila editada o creada a mano se respeta.
  */
 export function isUntouchedAutoCloseRow(
   row: { createdBy: number | null; createdAt: Date; updatedAt: Date },
   zone: string = APP_TIMEZONE,
 ) {
+  if (row.createdBy === AUTO_CLOSE_BY) return true;
   if (row.createdBy !== null) return false;
   if (row.createdAt.getTime() !== row.updatedAt.getTime()) return false;
   const created = DateTime.fromJSDate(row.createdAt, { zone });
@@ -38,7 +45,12 @@ export function isUntouchedAutoCloseRow(
 
 @Injectable()
 export class MonthDataService {
-  constructor(private prisma: PrismaService) {}
+  private readonly logger = new Logger(MonthDataService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private investments: InvestmentsService,
+  ) {}
 
   private toValue(v: any) {
     return v === undefined || v === null ? null : Number(v);
@@ -130,10 +142,12 @@ async findOneByMonthAndYear(
       where: {
         userId_year_month: { userId, year, month },
       },
+      // createdBy = quien lo editó: así el cierre automático ya no lo recalcula.
       update: {
         income: this.toValue(income),
         expense: this.toValue(expense),
         finalBalance: this.toValue(finalBalance),
+        createdBy: userId,
       },
       create: {
         userId,
@@ -142,6 +156,7 @@ async findOneByMonthAndYear(
         income: this.toValue(income),
         expense: this.toValue(expense),
         finalBalance: this.toValue(finalBalance),
+        createdBy: userId,
       },
     });
   }
@@ -249,10 +264,13 @@ async calculateFinalBalance(
     _sum: { balance: true },
   });
 
-  // El saldo de las carteras es el de AHORA: el cron corre a las 05:00 del día 1, y todo lo que ya
-  // se ha apuntado desde las 00:00 (p. ej. una nómina a las 01:00) pertenece al mes siguiente.
-  // Se descuenta su efecto para que el cierre sea el saldo a final de mes. Las transferencias
-  // suman 0 en el total y las plantillas recurrentes no tocan saldos.
+  // El saldo de las carteras es el de AHORA, no el de fin de mes. Se descuenta lo que ha cambiado desde entonces:
+  //  1) ingresos y gastos apuntados desde el fin de mes (p. ej. una nómina a las 01:00 del día 1). Las transferencias
+  //     suman 0 en el total y las plantillas recurrentes no tocan saldos.
+  //  2) el resultado de mercado de las inversiones desde el fin de mes: los precios de los fondos se publican a la
+  //     mañana siguiente y se guardan con la fecha de ayer (o del último día hábil), así que llegan después y suben
+  //     la cartera sin que haya ningún movimiento. Así el cierre es siempre el saldo a fecha de fin de mes, se calcule
+  //     el día 1 o el 5.
   const afterEnd = (type: "income" | "expense") =>
     this.prisma.transaction.aggregate({
       where: {
@@ -265,11 +283,26 @@ async calculateFinalBalance(
       },
       _sum: { amount: true },
     });
-  const [income, expense] = await Promise.all([afterEnd("income"), afterEnd("expense")]);
+  const [income, expense, marketAfterEnd] = await Promise.all([
+    afterEnd("income"),
+    afterEnd("expense"),
+    this.marketResultAfter(userId, end),
+  ]);
 
-  return (wallets._sum.balance ?? 0) - ((income._sum.amount ?? 0) - (expense._sum.amount ?? 0));
+  return (wallets._sum.balance ?? 0) - ((income._sum.amount ?? 0) - (expense._sum.amount ?? 0)) - marketAfterEnd;
 }
 
+/** Resultado de mercado de las inversiones desde el primer día del mes siguiente (00:00 UTC); 0 si no se puede calcular. */
+private async marketResultAfter(userId: number, end: Date): Promise<number> {
+  try {
+    const local = DateTime.fromJSDate(end, { zone: APP_TIMEZONE });
+    const from = new Date(Date.UTC(local.year, local.month - 1, local.day));
+    return await this.investments.getProfitSince(userId, from);
+  } catch (e: any) {
+    this.logger.warn(`No se pudo calcular el resultado de inversiones posterior al cierre (user=${userId}): ${e?.message ?? e}`);
+    return 0;
+  }
+}
 
 /**
  * Segunda pasada del cierre (día 1, 19:00): el cierre de las 05:00 fija el saldo de ese momento, pero
@@ -294,11 +327,11 @@ async refreshAutoCloseWithCron(userId: number, monthStart: Date) {
     this.calculateFinalBalance(userId, end),
   ]);
 
-  // El update toca updatedAt, así que la fila deja de reconocerse como "sin tocar": esta es la última
-  // pasada automática del mes y no se vuelve a recalcular.
+  // createdBy = AUTO_CLOSE_BY: una fila automática antigua (createdBy null) pasa a estar marcada, y así se puede
+  // seguir repasando los días siguientes mientras nadie la edite a mano.
   return this.prisma.manualMonthData.update({
     where: { id: existing.id },
-    data: { income, expense, finalBalance, active: true },
+    data: { income, expense, finalBalance, active: true, createdBy: AUTO_CLOSE_BY },
   });
 }
 
@@ -349,6 +382,7 @@ async closeMonthWithCron(userId: number, monthStart: Date) {
       income,
       expense,
       finalBalance,
+      createdBy: AUTO_CLOSE_BY,
     },
   });
 }
