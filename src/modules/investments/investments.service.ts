@@ -1891,6 +1891,18 @@ private async buildMonthlySnapshotPayload(userId: number, monthStartInput: Date,
 // cálculo que el snapshot mensual pero cortando "ahora" en vez de esperar a
 // que el mes cierre. Cuando el mes cierre de verdad, el cron la sustituye
 // por el snapshot final — este método nunca escribe en PortfolioSnapshot.
+/**
+ * Resultado de mercado (ganancia o pérdida, sin contar aportaciones ni retiradas) desde `from`
+ * (00:00 UTC) hasta ahora. Es el mismo cálculo que "Resultado de inversiones" del mes en curso.
+ * Lo usa el cierre de mes para saber cuánto han cambiado las carteras por valoraciones posteriores al fin de mes.
+ */
+async getProfitSince(userId: number, from: Date): Promise<number> {
+  const now = new Date();
+  const { points } = await this.getPortfolioPerformanceData(userId, now);
+  const metricsEnd = addPerformanceUtcDays(startOfPerformanceUtcDay(now), 1);
+  return calculatePeriodPerformance(points, from, metricsEnd).profit;
+}
+
 async getCurrentMonthReturn(userId: number) {
   const now = new Date();
   const monthStart = this.normalizeToMonthStartUTC(now);

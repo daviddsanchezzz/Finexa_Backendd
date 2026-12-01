@@ -33,10 +33,12 @@ async closePreviousMonthForAllUsers() {
   }
 }
 
-  // 1 de cada mes a las 19:00 (hora de Madrid): después de la sincronización de precios de fondos de las
-  // 18:00, que guarda el valor liquidativo del último día del mes (se publica por la mañana). Recalcula el
-  // cierre automático de las 05:00 para que incluya esas valoraciones.
-  @Cron("0 19 1 * *", { timeZone: "Europe/Madrid" })
+  // Días 1 a 5 de cada mes a las 19:00 (hora de Madrid), tras la sincronización de precios de las 18:00.
+  // El valor liquidativo del último día del mes se publica a la mañana siguiente y, si el mes acaba en fin de
+  // semana o festivo, no se guarda hasta el siguiente día hábil. Como el cierre se calcula "a fecha de fin de mes"
+  // (ver calculateFinalBalance), repasarlo estos días es seguro y recoge esas valoraciones tardías.
+  // Solo recalcula cierres automáticos; los editados a mano se respetan.
+  @Cron("0 19 1-5 * *", { timeZone: "Europe/Madrid" })
   async refreshPreviousMonthCloseForAllUsers() {
     const now = new Date();
     const prevMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
