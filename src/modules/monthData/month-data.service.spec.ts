@@ -1,4 +1,4 @@
-import { MonthDataService, monthRangeLocal } from './month-data.service';
+import { MonthDataService, isUntouchedAutoCloseRow, monthRangeLocal } from './month-data.service';
 
 // Regresión real: una nómina programada para la 1 de la madrugada (hora de
 // Madrid) del día 1 de octubre quedó contabilizada como ingreso de
@@ -60,5 +60,28 @@ describe('MonthDataService.calculateFinalBalance', () => {
   it('sin movimientos posteriores devuelve el saldo tal cual', async () => {
     const { service } = build(1000, 0, 0);
     expect(await service.calculateFinalBalance(1, new Date())).toBe(1000);
+  });
+});
+
+describe('isUntouchedAutoCloseRow', () => {
+  // 1 de diciembre 05:00 Madrid (CET, UTC+1) = 04:00 UTC.
+  const cronAt = new Date('2026-12-01T04:00:03.000Z');
+
+  it('reconoce la fila creada por el cierre automático (día 1, 05:00 Madrid) y sin editar', () => {
+    expect(isUntouchedAutoCloseRow({ createdBy: null, createdAt: cronAt, updatedAt: cronAt })).toBe(true);
+  });
+
+  it('respeta filas editadas, creadas por un usuario o creadas a otra hora', () => {
+    expect(isUntouchedAutoCloseRow({ createdBy: null, createdAt: cronAt, updatedAt: new Date('2026-12-01T09:00:00.000Z') })).toBe(false);
+    expect(isUntouchedAutoCloseRow({ createdBy: 7, createdAt: cronAt, updatedAt: cronAt })).toBe(false);
+    const manual = new Date('2026-12-01T11:30:00.000Z'); // 12:30 Madrid: alguien lo guardó a mano
+    expect(isUntouchedAutoCloseRow({ createdBy: null, createdAt: manual, updatedAt: manual })).toBe(false);
+    const otherDay = new Date('2026-12-15T04:00:00.000Z');
+    expect(isUntouchedAutoCloseRow({ createdBy: null, createdAt: otherDay, updatedAt: otherDay })).toBe(false);
+  });
+
+  it('en horario de verano el cierre de las 05:00 Madrid es a las 03:00 UTC', () => {
+    const summer = new Date('2026-07-01T03:00:02.000Z');
+    expect(isUntouchedAutoCloseRow({ createdBy: null, createdAt: summer, updatedAt: summer })).toBe(true);
   });
 });
