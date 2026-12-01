@@ -22,6 +22,20 @@ export function monthRangeLocal(monthStart: Date, zone: string = APP_TIMEZONE) {
   return { start: start.toJSDate(), end: end.toJSDate() };
 }
 
+/**
+ * ¿Esta fila la creó el cierre automático (día 1, 05:00 Madrid) y nadie la ha tocado desde entonces?
+ * Solo esas filas se pueden recalcular en la segunda pasada: una fila editada o creada a mano se respeta.
+ */
+export function isUntouchedAutoCloseRow(
+  row: { createdBy: number | null; createdAt: Date; updatedAt: Date },
+  zone: string = APP_TIMEZONE,
+) {
+  if (row.createdBy !== null) return false;
+  if (row.createdAt.getTime() !== row.updatedAt.getTime()) return false;
+  const created = DateTime.fromJSDate(row.createdAt, { zone });
+  return created.day === 1 && created.hour === 5;
+}
+
 @Injectable()
 export class MonthDataService {
   constructor(private prisma: PrismaService) {}
@@ -256,6 +270,37 @@ async calculateFinalBalance(
   return (wallets._sum.balance ?? 0) - ((income._sum.amount ?? 0) - (expense._sum.amount ?? 0));
 }
 
+
+/**
+ * Segunda pasada del cierre (día 1, 19:00): el cierre de las 05:00 fija el saldo de ese momento, pero
+ * los precios de fondos del último día del mes se publican por la mañana y se guardan a las 10:00 y
+ * 18:00 con la fecha de AYER. Ese aumento está ya en las carteras y no en el cierre; sin esta pasada
+ * aparecía en "Ajustes y conciliación". Solo recalcula filas creadas por el cierre automático y sin tocar.
+ */
+async refreshAutoCloseWithCron(userId: number, monthStart: Date) {
+  const year = monthStart.getUTCFullYear();
+  const month = monthStart.getUTCMonth();
+
+  const existing = await this.prisma.manualMonthData.findUnique({
+    where: { userId_year_month: { userId, year, month } },
+  });
+  if (!existing) return this.closeMonthWithCron(userId, monthStart);
+  if (!isUntouchedAutoCloseRow(existing)) return existing;
+
+  const { start, end } = monthRangeLocal(monthStart);
+  const [income, expense, finalBalance] = await Promise.all([
+    this.calculateIncome(userId, start, end),
+    this.calculateExpense(userId, start, end),
+    this.calculateFinalBalance(userId, end),
+  ]);
+
+  // El update toca updatedAt, así que la fila deja de reconocerse como "sin tocar": esta es la última
+  // pasada automática del mes y no se vuelve a recalcular.
+  return this.prisma.manualMonthData.update({
+    where: { id: existing.id },
+    data: { income, expense, finalBalance, active: true },
+  });
+}
 
 async closeMonthWithCron(userId: number, monthStart: Date) {
   const year = monthStart.getUTCFullYear();
