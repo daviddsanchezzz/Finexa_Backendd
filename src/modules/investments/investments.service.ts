@@ -106,7 +106,7 @@ private async adjustAssetQuantityTx(
     });
 
     if (updated.count !== 1) {
-      throw new BadRequestException("Insufficient quantity");
+      throw new BadRequestException("No tienes tantas participaciones en esta inversión.");
     }
     return;
   }
@@ -1604,6 +1604,10 @@ async swapAssets(userId: number, dto: any) {
   const fee = this.parseFee(dto.fee);
   const date = this.parseDate(dto.date);
 
+  // Participaciones (opcionales): salen del activo origen y entran en el destino. `quantity` suelto = las que salen.
+  const quantityOut = this.parseQuantity(dto.quantityOut ?? dto.quantity);
+  const quantityIn = this.parseQuantity(dto.quantityIn);
+
   // 5) swapGroupId: permite agrupar las dos patas del swap
   const swapGroupId =
     (dto.swapGroupId && String(dto.swapGroupId).trim()) ||
@@ -1618,6 +1622,7 @@ async swapAssets(userId: number, dto: any) {
         type: 'swap_out' as any,
         date,
         amount: Math.abs(amountOut),
+        quantity: quantityOut,
         fee,              // asignamos fee al out leg (decisión de modelado)
         swapGroupId,
         active: true,
@@ -1632,11 +1637,16 @@ async swapAssets(userId: number, dto: any) {
         type: 'swap_in' as any,
         date,
         amount: Math.abs(amountIn),
+        quantity: quantityIn,
         fee: 0,           // fee ya lo imputamos al out leg
         swapGroupId,
         active: true,
       },
     });
+
+    // Las participaciones de cada inversión siguen al traspaso (falla si el origen no tiene tantas).
+    if (quantityOut) await this.adjustAssetQuantityTx(tx, userId, fromAssetId, quantityOut.neg());
+    if (quantityIn) await this.adjustAssetQuantityTx(tx, userId, toAssetId, quantityIn);
 
     return { swapGroupId, outOperation: outOp, inOperation: inOp };
   });
@@ -1650,7 +1660,7 @@ async swapAssets(userId: number, dto: any) {
  * Eliminar un swap por swapGroupId
  * - Busca las operaciones swap_in y swap_out activas del grupo
  * - Si no hay, 404
- * - Si hay, hace "soft delete" (active: false)
+ * - Si hay, hace "soft delete" (active: false) y devuelve las participaciones a como estaban
  * - Recalcula wallet de inversión
  */
 async deleteSwap(userId: number, swapGroupId: string) {
@@ -1665,15 +1675,22 @@ async deleteSwap(userId: number, swapGroupId: string) {
       swapGroupId: sg,
       type: { in: ['swap_in', 'swap_out'] as any },
     },
-    select: { id: true },
+    select: { id: true, assetId: true, type: true, quantity: true },
   });
 
   if (ops.length === 0) throw new NotFoundException('Swap not found');
 
-  // 2) Soft delete de ambas patas
-  await this.prisma.investmentOperation.updateMany({
-    where: { userId, swapGroupId: sg, type: { in: ['swap_in', 'swap_out'] as any } },
-    data: { active: false },
+  // 2) Soft delete de ambas patas y reversión de sus participaciones (la salida vuelve; la entrada se retira)
+  await this.prisma.$transaction(async (tx) => {
+    await tx.investmentOperation.updateMany({
+      where: { userId, swapGroupId: sg, type: { in: ['swap_in', 'swap_out'] as any } },
+      data: { active: false },
+    });
+    for (const op of ops) {
+      if (!op.quantity) continue;
+      const qty = new Prisma.Decimal(op.quantity.toString());
+      await this.adjustAssetQuantityTx(tx, userId, op.assetId, String(op.type) === 'swap_out' ? qty : qty.neg());
+    }
   });
 
   await this.recalcInvestmentWalletBalance(userId);
