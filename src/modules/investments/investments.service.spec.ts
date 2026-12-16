@@ -211,3 +211,61 @@ describe('swapAssets entre monedas distintas', () => {
     expect(created.find((o) => o.type === 'swap_in')?.amount).toBe(500);
   });
 });
+
+describe('traspaso (swap) y participaciones', () => {
+  const build = (opts: { outQty?: number; legs?: any[] } = {}) => {
+    const created: any[] = [];
+    const updateMany = jest.fn(async ({ where }: any) => ({ count: where.quantity && opts.outQty !== undefined && opts.outQty < Number(where.quantity.gte) ? 0 : 1 }));
+    const tx: any = {
+      investmentOperation: {
+        create: jest.fn(async ({ data }: any) => { created.push(data); return { id: created.length, ...data }; }),
+        updateMany: jest.fn(async () => ({ count: 2 })),
+      },
+      investmentAsset: { updateMany },
+    };
+    const prisma: any = {
+      investmentAsset: {
+        findFirst: jest.fn(async ({ where }: any) => ({ id: where.id })),
+        findMany: jest.fn(async ({ where }: any) => where.id.in.map((id: number) => ({ id, currency: 'EUR' }))),
+      },
+      investmentOperation: { findMany: jest.fn(async () => opts.legs ?? []) },
+      $transaction: jest.fn(async (fn: any) => fn(tx)),
+    };
+    const service = new InvestmentsService(prisma, {} as any);
+    jest.spyOn(service, 'recalcInvestmentWalletBalance').mockResolvedValue(undefined);
+    return { service, created, updateMany, tx };
+  };
+
+  it('guarda las participaciones de cada pata y las mueve entre inversiones', async () => {
+    const { service, created, updateMany } = build({ outQty: 100 });
+    await service.swapAssets(7, { fromAssetId: 1, toAssetId: 2, amountOut: 500, quantityOut: 12.5, quantityIn: 3 });
+    expect(Number(created.find((o) => o.type === 'swap_out').quantity)).toBe(12.5);
+    expect(Number(created.find((o) => o.type === 'swap_in').quantity)).toBe(3);
+    // salida: decrement con protección; entrada: increment
+    expect(updateMany.mock.calls[0][0].data.quantity).toHaveProperty('decrement');
+    expect(updateMany.mock.calls[1][0].data.quantity).toHaveProperty('increment');
+  });
+
+  it('si el origen no tiene tantas participaciones, falla con un mensaje claro', async () => {
+    const { service } = build({ outQty: 1 });
+    await expect(service.swapAssets(7, { fromAssetId: 1, toAssetId: 2, amountOut: 500, quantityOut: 50 })).rejects.toThrow('No tienes tantas participaciones');
+  });
+
+  it('sin participaciones el traspaso funciona como siempre (no toca cantidades)', async () => {
+    const { service, updateMany } = build();
+    await service.swapAssets(7, { fromAssetId: 1, toAssetId: 2, amountOut: 500 });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('eliminar el traspaso devuelve las participaciones: vuelven al origen y se retiran del destino', async () => {
+    const legs = [
+      { id: 1, assetId: 1, type: 'swap_out', quantity: '12.5' },
+      { id: 2, assetId: 2, type: 'swap_in', quantity: '3' },
+    ];
+    const { service, updateMany } = build({ legs, outQty: 100 });
+    await service.deleteSwap(7, 'swap_x');
+    const byAsset = Object.fromEntries(updateMany.mock.calls.map(([a]: any) => [a.where.id, a.data.quantity]));
+    expect(byAsset[1]).toHaveProperty('increment');
+    expect(byAsset[2]).toHaveProperty('decrement');
+  });
+});
