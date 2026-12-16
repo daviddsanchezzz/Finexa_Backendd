@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { InvestmentsService, MANUAL_SOURCE } from './investments.service';
 
 jest.mock('src/common/prisma/prisma.service', () => ({ PrismaService: class {} }), { virtual: true });
@@ -6,7 +7,8 @@ describe('Investment asset manager name', () => {
   const prisma = {
     investmentAsset: {
       create: jest.fn(async ({ data }) => ({ id: 1, ...data })),
-      findFirst: jest.fn(async () => ({ id: 1, userId: 7 })),
+      // La búsqueda por nombre (comprobación de duplicados) no encuentra nada; getAsset sí encuentra el activo.
+      findFirst: jest.fn(async ({ where }: any = {}) => (where?.name ? null : { id: 1, userId: 7 })),
       update: jest.fn(async ({ data }) => ({ id: 1, ...data })),
     },
   };
@@ -89,5 +91,87 @@ describe('getAssetSummary (activo vendido y archivado)', () => {
   it('un activo que no es del usuario da 404', async () => {
     prisma.investmentAsset.findFirst.mockResolvedValue(null);
     await expect(service.getAssetSummary(7, 99)).rejects.toThrow(/not found/i);
+  });
+});
+
+describe('nombre de inversión: único solo entre las activas', () => {
+  const p2002 = () => Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+
+  // activeDup: lo que devuelve la búsqueda de duplicados ACTIVOS; blocker: lo que devuelve la búsqueda sin filtrar
+  // por active (tras un P2002). createFails: nº de veces que el create/update falla con P2002 antes de funcionar.
+  const build = (opts: { activeDup?: any; blocker?: any; failures?: number; other?: Error } = {}) => {
+    let failures = opts.failures ?? 0;
+    const write = jest.fn(async ({ data }: any) => {
+      if (opts.other) throw opts.other;
+      if (failures-- > 0) throw p2002();
+      return { id: 99, ...data };
+    });
+    const prisma = {
+      investmentAsset: {
+        findFirst: jest.fn(async ({ where }: any) => (where.active === true ? opts.activeDup ?? null : opts.blocker ?? null)),
+        update: jest.fn(async (args: any) => (args.where.id === 99 ? write(args) : { id: args.where.id, ...args.data })),
+        create: jest.fn(write),
+      },
+    };
+    const service = new InvestmentsService(prisma as any, {} as any);
+    jest.spyOn(service, 'recalcInvestmentWalletBalance').mockResolvedValue(undefined);
+    jest.spyOn(service, 'getAsset').mockResolvedValue({ id: 99 } as any);
+    return { prisma, service };
+  };
+
+  it('sin otro activo con ese nombre, lo crea', async () => {
+    const { service, prisma } = build();
+    const created = await service.createAsset(7, { name: ' Bitcoin ' });
+    expect(created.name).toBe('Bitcoin');
+    expect(prisma.investmentAsset.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('si ya hay una activa con ese nombre responde 409 y no intenta crearla', async () => {
+    const { service, prisma } = build({ activeDup: { id: 3, archived: false } });
+    await expect(service.createAsset(7, { name: 'Bitcoin' })).rejects.toThrow(/Ya tienes una inversión llamada "Bitcoin"/);
+    expect(prisma.investmentAsset.create).not.toHaveBeenCalled();
+  });
+
+  it('un archivado sigue siendo activo: bloquea el nombre y se explica cómo restaurarlo', async () => {
+    const { service } = build({ activeDup: { id: 3, archived: true } });
+    await expect(service.createAsset(7, { name: 'Bitcoin' })).rejects.toThrow(/archivada/);
+  });
+
+  it('una eliminada NO cuenta: se crea sin tocarla (índice parcial ya aplicado)', async () => {
+    const { service, prisma } = build({ blocker: { id: 3, active: false } });
+    await service.createAsset(7, { name: 'Bitcoin' });
+    expect(prisma.investmentAsset.update).not.toHaveBeenCalled();
+  });
+
+  it('con el índice antiguo (único también para eliminadas), libera el nombre renombrando la eliminada y reintenta', async () => {
+    const { service, prisma } = build({ blocker: { id: 3, active: false }, failures: 1 });
+    const created = await service.createAsset(7, { name: 'Bitcoin' });
+    expect(prisma.investmentAsset.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { name: 'Bitcoin (eliminada #3)' } });
+    expect(created.name).toBe('Bitcoin');
+  });
+
+  it('dos peticiones a la vez: si el bloqueo es una activa, 409 con el motivo real (no un 500)', async () => {
+    const { service } = build({ blocker: { id: 3, active: true }, failures: 5 });
+    await expect(service.createAsset(7, { name: 'Bitcoin' })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('otros errores de base de datos no se disfrazan de 409', async () => {
+    const { service } = build({ other: Object.assign(new Error('boom'), { code: 'P1001' }) });
+    await expect(service.createAsset(7, { name: 'Bitcoin' })).rejects.toThrow('boom');
+  });
+
+  it('renombrar una inversión a un nombre que ya usa otra activa responde 409', async () => {
+    const { service, prisma } = build({ activeDup: { id: 5, archived: false } });
+    await expect(service.updateAsset(7, 99, { name: 'Ethereum' })).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.investmentAsset.update).not.toHaveBeenCalled();
+    // la búsqueda de duplicados excluye la propia inversión
+    expect(prisma.investmentAsset.findFirst.mock.calls[0][0].where.id).toEqual({ not: 99 });
+  });
+
+  it('renombrar con el índice antiguo también libera el nombre de una eliminada', async () => {
+    const { service, prisma } = build({ blocker: { id: 3, active: false }, failures: 1 });
+    const updated = await service.updateAsset(7, 99, { name: 'Ethereum' });
+    expect(prisma.investmentAsset.update).toHaveBeenCalledWith({ where: { id: 3 }, data: { name: 'Ethereum (eliminada #3)' } });
+    expect(updated.name).toBe('Ethereum');
   });
 });

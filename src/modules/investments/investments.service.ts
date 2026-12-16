@@ -1,6 +1,7 @@
 // src/investments/investments.service.ts
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -339,23 +340,76 @@ private async adjustAssetQuantityTx(
     const currency = this.normalizeCurrency(dto.currency, 'EUR');
     const initialInvested = this.parseNonNegative(dto.initialInvested ?? 0, 'initialInvested');
 
-    return this.prisma.investmentAsset.create({
-      data: {
-        userId,
-        name,
-        abbreviation: dto.abbreviation?.trim() || null,
-        identificator: dto.identificator?.trim()?.toUpperCase() || null,
-        quantity: this.parseNonNegative(dto.quantity ?? 0, 'quantity'),
-        description: dto.description?.trim() || null,
-        type: dto.type ?? 'custom',
-        riskType: (dto as any).riskType,
-        currency,
-        provider: dto.provider?.trim() || null,
-        metadataUrl: dto.metadataUrl?.trim() || null,
-        initialInvested,
-        active: true,
-      },
+    await this.assertAssetNameFree(userId, name);
+
+    const create = () =>
+      this.prisma.investmentAsset.create({
+        data: {
+          userId,
+          name,
+          abbreviation: dto.abbreviation?.trim() || null,
+          identificator: dto.identificator?.trim()?.toUpperCase() || null,
+          quantity: this.parseNonNegative(dto.quantity ?? 0, 'quantity'),
+          description: dto.description?.trim() || null,
+          type: dto.type ?? 'custom',
+          riskType: (dto as any).riskType,
+          currency,
+          provider: dto.provider?.trim() || null,
+          metadataUrl: dto.metadataUrl?.trim() || null,
+          initialInvested,
+          active: true,
+        },
+      });
+
+    return this.withNameConflictRetry(userId, name, undefined, create);
+  }
+
+  // =============================
+  // Nombre único de activo
+  // =============================
+  // Regla: un usuario no puede tener dos inversiones ACTIVAS con el mismo nombre (las eliminadas, active: false, no
+  // cuentan). Un archivado sigue siendo activo, así que sí bloquea el nombre.
+
+  /** Falla con un 409 claro si ya existe otra inversión activa (o archivada) con ese nombre. */
+  private async assertAssetNameFree(userId: number, name: string, exceptId?: number) {
+    const dup = await this.prisma.investmentAsset.findFirst({
+      where: { userId, name, active: true, ...(exceptId ? { id: { not: exceptId } } : {}) },
+      select: { id: true, archived: true },
     });
+    if (!dup) return;
+    throw new ConflictException(
+      dup.archived
+        ? `Ya tienes una inversión archivada llamada "${name}". Restáurala desde "Archivadas" o usa otro nombre.`
+        : `Ya tienes una inversión llamada "${name}".`,
+    );
+  }
+
+  /**
+   * Ejecuta `write` y, si choca con la restricción única (P2002), lo resuelve:
+   *  - mientras el índice de la base de datos siga siendo único también para eliminadas (antes de aplicar la
+   *    migración `investment_asset_name_unique_active`), una inversión ELIMINADA con ese nombre lo bloquea: se libera
+   *    renombrándola y se reintenta una vez;
+   *  - si el bloqueo es una activa (dos peticiones a la vez), responde 409 con el motivo real, no un 500.
+   */
+  private async withNameConflictRetry<T>(userId: number, name: string, exceptId: number | undefined, write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (e: any) {
+      if (e?.code !== 'P2002') throw e;
+      const blocker = await this.prisma.investmentAsset.findFirst({
+        where: { userId, name, ...(exceptId ? { id: { not: exceptId } } : {}) },
+        select: { id: true, active: true },
+      });
+      if (blocker && !blocker.active) {
+        await this.prisma.investmentAsset.update({ where: { id: blocker.id }, data: { name: `${name} (eliminada #${blocker.id})` } });
+        try {
+          return await write();
+        } catch (e2: any) {
+          if (e2?.code !== 'P2002') throw e2;
+        }
+      }
+      throw new ConflictException(`Ya tienes una inversión llamada "${name}".`);
+    }
   }
 
   async listAssets(userId: number) {
@@ -390,6 +444,7 @@ private async adjustAssetQuantityTx(
     if (dto.name !== undefined) {
       const n = String(dto.name).trim();
       if (!n) throw new BadRequestException('Name cannot be empty');
+      await this.assertAssetNameFree(userId, n, id);
       data.name = n;
     }
 
@@ -435,7 +490,8 @@ private async adjustAssetQuantityTx(
       data.description = raw && String(raw).trim() ? String(raw).trim() : null;
     }
 
-    const updated = await this.prisma.investmentAsset.update({ where: { id }, data });
+    const update = () => this.prisma.investmentAsset.update({ where: { id }, data });
+    const updated = data.name ? await this.withNameConflictRetry(userId, data.name, id, update) : await update();
 
     await this.recalcInvestmentWalletBalance(userId);
     return updated;

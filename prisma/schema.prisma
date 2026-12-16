@@ -1292,7 +1292,9 @@ model InvestmentAsset {
   active    Boolean  @default(true)
   archived  Boolean  @default(false)
 
-  @@unique([userId, name])
+  // El nombre es único por usuario solo entre las activas: índice único parcial en la migración
+  // 20261216100000_investment_asset_name_unique_active (Prisma no puede declararlo aquí).
+  @@index([userId, name])
 }
 
 model InvestmentAssetRegion {
