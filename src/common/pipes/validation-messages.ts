@@ -45,10 +45,18 @@ const FIELD_LABELS: Record<string, string> = {
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// Algunos campos se llaman distinto en la pantalla que en la API: el mensaje debe usar el nombre que ve la persona.
+// Clave: nombre de la clase DTO -> propiedad -> etiqueta. (p. ej. en el formulario de inversión, "Broker" se guarda en `description`.)
+const LABEL_OVERRIDES: Record<string, Record<string, string>> = {
+  CreateInvestmentAssetDto: { description: 'broker', provider: 'gestora' },
+  UpdateInvestmentAssetDto: { description: 'broker', provider: 'gestora' },
+};
+
 /** Nombre legible del campo: último tramo de la ruta ("items.0.name" -> "Nombre"). */
-export function fieldLabel(path: string): string {
+export function fieldLabel(path: string, dtoName?: string): string {
   const last = path.split('.').filter((p) => !/^\d+$/.test(p)).pop() ?? path;
-  return cap(FIELD_LABELS[last] ?? last.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());
+  const override = dtoName ? LABEL_OVERRIDES[dtoName]?.[last] : undefined;
+  return cap(override ?? FIELD_LABELS[last] ?? last.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());
 }
 
 // Reglas de tipo: si fallan, las de longitud/rango no aportan nada ("debe ser un texto" ya lo dice todo).
@@ -103,7 +111,7 @@ function flatten(errors: ValidationError[], parent = ''): FlatError[] {
       const keys = Object.keys(e.constraints);
       const typeKeys = keys.filter((k) => TYPE_RULES.has(k));
       const shown = typeKeys.length ? typeKeys : keys;
-      const label = fieldLabel(path);
+      const label = fieldLabel(path, (e.target as object | undefined)?.constructor?.name);
       out.push({ field: path, label, messages: shown.map((k) => translate(k, e.constraints![k])) });
     }
     if (e.children?.length) out.push(...flatten(e.children, path));

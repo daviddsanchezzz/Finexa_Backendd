@@ -18,7 +18,8 @@ describe('buildValidationException', () => {
   it('un tipo incorrecto muestra solo el error de tipo, en español y con el nombre del campo', async () => {
     const r = await messageOf(CreateInvestmentAssetDto, { name: 'Fondo', description: 123 });
     expect(r.statusCode).toBe(400);
-    expect(r.message).toBe('Descripción: debe ser un texto.');
+    // En el formulario de inversión, el campo `description` se ve como "Broker".
+    expect(r.message).toBe('Broker: debe ser un texto.');
   });
 
   it('longitud excedida', async () => {
@@ -49,6 +50,9 @@ describe('fieldLabel', () => {
     expect(fieldLabel('initialInvested')).toBe('Aportado previamente');
     expect(fieldLabel('items.0.name')).toBe('Nombre');
     expect(fieldLabel('someNewField')).toBe('Some new field');
+    // Fuera del formulario de inversión, `description` sigue siendo "Descripción".
+    expect(fieldLabel('description')).toBe('Descripción');
+    expect(fieldLabel('description', 'CreateInvestmentAssetDto')).toBe('Broker');
   });
 });
 
@@ -79,6 +83,6 @@ describe('POST con ValidationPipe real', () => {
 
   it('un error de validación llega como 400 con un mensaje en español', async () => {
     const res = await request(app.getHttpServer()).post('/probe').send({ name: 'Fondo', description: 'x'.repeat(121) }).expect(400);
-    expect(res.body.message).toBe('Descripción: no puede tener más de 120 caracteres.');
+    expect(res.body.message).toBe('Broker: no puede tener más de 120 caracteres.');
   });
 });
