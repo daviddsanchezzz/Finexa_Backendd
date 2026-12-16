@@ -18,9 +18,11 @@ export class CreateInvestmentAssetDto {
   @MaxLength(80)
   name: string;
 
+  // Opcional: la app manda null/vacío si no hay descripción (el servicio ya guarda null en ese caso).
+  @IsOptional()
   @IsString()
   @MaxLength(120)
-  description: string;
+  description?: string | null;
 
   @IsOptional()
   @IsString()
