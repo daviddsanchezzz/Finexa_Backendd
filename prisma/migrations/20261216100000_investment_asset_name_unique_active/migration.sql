@@ -5,12 +5,14 @@
 -- Un índice único parcial no se puede expresar en schema.prisma: aquí se declara solo un índice normal
 -- (@@index([userId, name])) y el único parcial vive en esta migración. Un `prisma db push` lo eliminaría
 -- (la app sigue protegida por la comprobación de InvestmentsService.assertAssetNameFree).
+--
+-- Idempotente (IF [NOT] EXISTS): se puede haber aplicado a mano antes de que `prisma migrate deploy` la registre.
 
 -- DropIndex
-DROP INDEX "InvestmentAsset_userId_name_key";
+DROP INDEX IF EXISTS "InvestmentAsset_userId_name_key";
 
 -- CreateIndex (normal, para las búsquedas por usuario y nombre)
-CREATE INDEX "InvestmentAsset_userId_name_idx" ON "InvestmentAsset"("userId", "name");
+CREATE INDEX IF NOT EXISTS "InvestmentAsset_userId_name_idx" ON "InvestmentAsset"("userId", "name");
 
 -- CreateIndex (único solo entre activas)
-CREATE UNIQUE INDEX "InvestmentAsset_userId_name_active_key" ON "InvestmentAsset"("userId", "name") WHERE "active" = true;
+CREATE UNIQUE INDEX IF NOT EXISTS "InvestmentAsset_userId_name_active_key" ON "InvestmentAsset"("userId", "name") WHERE "active" = true;
