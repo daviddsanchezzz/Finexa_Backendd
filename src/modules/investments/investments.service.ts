@@ -1578,6 +1578,20 @@ async swapAssets(userId: number, dto: any) {
   await this.assertAssetOwned(userId, fromAssetId);
   await this.assertAssetOwned(userId, toAssetId);
 
+  // 3b) Monedas distintas (p. ej. USD -> EUR): el importe de entrada NO se puede asumir igual al de salida.
+  const legs = await this.prisma.investmentAsset.findMany({
+    where: { id: { in: [fromAssetId, toAssetId] }, userId },
+    select: { id: true, currency: true },
+  });
+  const currencyOf = (id: number) => String(legs.find((l) => l.id === id)?.currency ?? '').trim().toUpperCase();
+  const fromCurrency = currencyOf(fromAssetId);
+  const toCurrency = currencyOf(toAssetId);
+  if (fromCurrency && toCurrency && fromCurrency !== toCurrency && (dto.amountIn === undefined || dto.amountIn === null)) {
+    throw new BadRequestException(
+      `Los activos tienen monedas distintas (${fromCurrency} → ${toCurrency}): indica amountIn, el importe que entra en ${toCurrency}.`,
+    );
+  }
+
   // 4) Cantidades
   const amountOut = this.parseAmount(dto.amountOut, 'amountOut'); // lo que "sale" del asset A
 

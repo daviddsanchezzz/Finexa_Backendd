@@ -175,3 +175,39 @@ describe('nombre de inversión: único solo entre las activas', () => {
     expect(updated.name).toBe('Ethereum');
   });
 });
+
+describe('swapAssets entre monedas distintas', () => {
+  const build = (currencies: Record<number, string>) => {
+    const created: any[] = [];
+    const tx = { investmentOperation: { create: jest.fn(async ({ data }: any) => { created.push(data); return { id: created.length, ...data }; }) } };
+    const prisma: any = {
+      investmentAsset: {
+        findFirst: jest.fn(async ({ where }: any) => ({ id: where.id })),
+        findMany: jest.fn(async ({ where }: any) => where.id.in.map((id: number) => ({ id, currency: currencies[id] }))),
+      },
+      $transaction: jest.fn(async (fn: any) => fn(tx)),
+    };
+    const service = new InvestmentsService(prisma, {} as any);
+    jest.spyOn(service, 'recalcInvestmentWalletBalance').mockResolvedValue(undefined);
+    return { service, created };
+  };
+
+  it('USD -> EUR sin amountIn se rechaza (no se asume 1:1)', async () => {
+    const { service, created } = build({ 1: 'USD', 2: 'EUR' });
+    await expect(service.swapAssets(7, { fromAssetId: 1, toAssetId: 2, amountOut: 1000 })).rejects.toThrow(/monedas distintas \(USD → EUR\)/);
+    expect(created).toHaveLength(0);
+  });
+
+  it('USD -> EUR con amountIn guarda cada pata en la moneda de su activo', async () => {
+    const { service, created } = build({ 1: 'USD', 2: 'EUR' });
+    await service.swapAssets(7, { fromAssetId: 1, toAssetId: 2, amountOut: 1000, amountIn: 940, fee: 2 });
+    expect(created.find((o) => o.type === 'swap_out')).toMatchObject({ assetId: 1, amount: 1000, fee: 2 });
+    expect(created.find((o) => o.type === 'swap_in')).toMatchObject({ assetId: 2, amount: 940, fee: 0 });
+  });
+
+  it('misma moneda sin amountIn sigue siendo 1:1', async () => {
+    const { service, created } = build({ 1: 'EUR', 2: 'EUR' });
+    await service.swapAssets(7, { fromAssetId: 1, toAssetId: 2, amountOut: 500 });
+    expect(created.find((o) => o.type === 'swap_in')?.amount).toBe(500);
+  });
+});
