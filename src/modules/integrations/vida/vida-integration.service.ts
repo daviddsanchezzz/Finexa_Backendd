@@ -183,7 +183,11 @@ export class VidaIntegrationService {
 
   /** Estadísticas del mes: gasto/ingreso por categoría, semanas y días + comparación con el mes anterior. */
   async stats(month?: string) {
-    const userId = await this.resolveUserId();
+    return this.statsForUser(await this.resolveUserId(), month);
+  }
+
+  /** Lo mismo para un usuario concreto (lo usa también el widget de iPhone, que tiene su propio token y usuario). */
+  async statsForUser(userId: number, month?: string) {
     const range = this.range(month);
     const prevRange = monthRange(previousMonthKey(range.key)!)!;
     const [rows, prevRows] = await Promise.all([
@@ -200,6 +204,22 @@ export class VidaIntegrationService {
         expensesPct: pctChange(current.totals.expenses, previous.totals.expenses),
         incomePct: pctChange(current.totals.income, previous.totals.income),
       },
+    };
+  }
+
+  /** Patrimonio neto actual y su variación del mes (actual − cierre del mes anterior), para un usuario concreto. */
+  async netWorthForUser(userId: number, month?: string) {
+    const range = this.range(month);
+    const prevRange = monthRange(previousMonthKey(range.key)!)!;
+    const [netWorth, closes] = await Promise.all([this.dashboard.getNetWorth(userId), this.monthData.findAll(userId)]);
+    const prevClose = closes.find((c: any) => c.year === prevRange.year && c.month === prevRange.month0)?.finalBalance;
+    const isCurrent = range.key === currentMonthKey();
+    const monthDelta = isCurrent && prevClose != null ? round2(netWorth.total - Number(prevClose)) : null;
+    return {
+      currency: netWorth.currency,
+      total: round2(netWorth.total),
+      monthDelta,
+      monthDeltaPct: monthDelta != null && prevClose != null ? pctChange(netWorth.total, Number(prevClose)) : null,
     };
   }
 
