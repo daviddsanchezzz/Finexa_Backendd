@@ -123,9 +123,9 @@ function kv(parent, label, value, valueColor, size = 12) {
 const assetName = (a) => a.abbreviation || a.name;
 
 // Color de fondo de un recuadro según la variación (verde si sube, rojo si baja; más intenso cuanto más se mueve).
-function heat(p) {
+function heat(p, scale = 3) {
   if (p == null) return C.card;
-  const k = Math.min(Math.abs(p) / 3, 1);
+  const k = Math.min(Math.abs(p) / scale, 1);
   return new Color(p >= 0 ? "#16A34A" : "#DC2626", 0.3 + 0.45 * k);
 }
 
@@ -145,7 +145,8 @@ function moreTile(parent, n, width, height) {
 // Recuadro de un activo, coloreado según su variación del día. Tres variantes:
 //  - "compact" (mediano, 4-6 activos): nombre, variación del día y la del mes.
 //  - "tall" (mediano, hasta 3 activos): lo mismo, con cifras grandes.
-//  - "full" (grande): nombre y valor, resultado del día y del mes en € y %, y una barra con su peso en la cartera.
+//  - "full" (grande): nombre y valor, el resultado del MES en grande (€ y %), el del día debajo en pequeño, y una barra con su
+//    peso en la cartera. El color sigue al resultado del mes.
 // ctx: { dLabel: "ayer"|"hoy", cur, totalValue }
 function tile(parent, a, width, height, kind, ctx) {
   const t = parent.addStack();
@@ -154,7 +155,7 @@ function tile(parent, a, width, height, kind, ctx) {
   t.size = new Size(width, height);
   t.cornerRadius = kind === "full" ? 13 : 11;
   const dayPct = a.day && a.day.returnPct != null ? a.day.returnPct : null;
-  t.backgroundColor = heat(dayPct);
+  t.backgroundColor = kind === "full" ? heat(a.month.returnPct, 5) : heat(dayPct);
   const dayTxt = dayPct == null ? "—" : pct(dayPct, 2);
   const monthTxt = a.month.returnPct != null ? pct(a.month.returnPct, 1) : "—";
   if (kind === "full") {
@@ -165,19 +166,15 @@ function tile(parent, a, width, height, kind, ctx) {
     top.addSpacer(4);
     text(top, money(a.value, ctx.cur), 10, white(0.72), "medium", { minScale: 0.7 });
     t.addSpacer();
-    const day = t.addStack();
-    day.layoutHorizontally();
-    day.bottomAlignContent();
-    if (a.day) {
-      text(day, signed(a.day.profit, ctx.cur), 16, C.text, "bold", { minScale: 0.6 });
-      day.addSpacer(5);
-      text(day, dayTxt, 10.5, white(0.88), "semibold", { minScale: 0.7 });
-      day.addSpacer(3);
-      text(day, ctx.dLabel, 8.5, white(0.66), "medium");
-    } else {
-      text(day, "Sin dato del día", 11, white(0.7), "medium");
-    }
-    text(t, `mes ${signed(a.month.profit, ctx.cur)} · ${monthTxt}`, 9.5, white(0.84), "medium", { minScale: 0.65 });
+    const mon = t.addStack();
+    mon.layoutHorizontally();
+    mon.bottomAlignContent();
+    text(mon, signed(a.month.profit, ctx.cur), 16, C.text, "bold", { minScale: 0.6 });
+    mon.addSpacer(5);
+    text(mon, monthTxt, 10.5, white(0.88), "semibold", { minScale: 0.7 });
+    mon.addSpacer(3);
+    text(mon, "mes", 8.5, white(0.66), "medium");
+    text(t, a.day ? `${ctx.dLabel} ${signed(a.day.profit, ctx.cur)} · ${dayTxt}` : `${ctx.dLabel}: sin dato`, 9.5, white(0.84), "medium", { minScale: 0.65 });
     t.addSpacer();
     // Peso del activo en la cartera (la barra va abajo)
     const barW = width - 16;
