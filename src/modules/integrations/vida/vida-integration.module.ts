@@ -14,5 +14,6 @@ import { VidaIntegrationService } from './vida-integration.service';
   imports: [PrismaModule, DashboardModule, InvestmentsModule, BudgetsModule, GoalsModule, DebtsModule, MonthDataModule],
   controllers: [VidaIntegrationController],
   providers: [VidaIntegrationService, VidaIntegrationGuard],
+  exports: [VidaIntegrationService],
 })
 export class VidaIntegrationModule {}

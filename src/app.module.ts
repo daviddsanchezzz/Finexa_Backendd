@@ -24,11 +24,12 @@ import { WorldModule } from './modules/world/world.module';
 import { FriendsModule } from './modules/friends/friends.module';
 import { GoalsModule } from './modules/goals/goals.module';
 import { McpModule } from './modules/integrations/mcp/mcp.module';
+import { WidgetIntegrationModule } from './modules/integrations/widget/widget-integration.module';
 import { CurrencyModule } from './modules/currency/currency.module';
 
 @Module({
   imports: [PrismaModule, HealthModule, FinancialHealthModule, UserModule, AllocationPlanModule, ReportsModule, TripsModule, InvestmentsModule, ProjectsModule, DebtsModule, AuthModule, WalletsModule, BudgetsModule,
     DashboardModule, CategoriesModule, TransactionsModule, SubcategoriesModule, MonthDataModule, VidaIntegrationModule,
-    NotificationsModule, WorldModule, FriendsModule, GoalsModule, CurrencyModule, McpModule, ScheduleModule.forRoot()],
+    NotificationsModule, WorldModule, FriendsModule, GoalsModule, CurrencyModule, McpModule, WidgetIntegrationModule, ScheduleModule.forRoot()],
 })
 export class AppModule {}
