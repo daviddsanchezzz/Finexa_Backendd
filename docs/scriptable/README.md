@@ -4,14 +4,18 @@ Finexa es una PWA y iOS no permite widgets propios para PWAs, así que el widget
 **Scriptable**. Un script pide el resumen del mes a tu backend y lo dibuja en la pantalla de inicio o de bloqueo.
 
 ## Qué muestra
-- **Pequeño**: ahorro del mes, % de ingresos ahorrado, ingresos, gastos y resultado de inversiones.
-- **Mediano**: ahorro, ingresos, gastos, comparación con el mes anterior, patrimonio y su variación, y el resultado de inversiones del mes.
-- **Grande**: ahorro, ingresos, gastos, patrimonio, resultado de inversiones, gráfica de gasto por día y las 4 categorías principales.
-- **Pantalla de bloqueo**: rectángulo (ahorro y gastos), línea (ahorro) y círculo (% de ahorro).
+Diseño con los colores de Finexa (azul de marca, verde y rojo de dinero, amarillo de acento).
+- **Pequeño**: ahorro del mes, % de ingresos ahorrado y el resultado de inversiones del mes y del día.
+- **Mediano**: ahorro, ingresos, gastos y comparación con el mes anterior, y tres tarjetas: patrimonio (con su variación del
+  mes), inversión del mes e inversión de hoy.
+- **Grande**: lo anterior con el porcentaje de cada tarjeta, gráfica de gasto por día y las 3 categorías principales.
+- **Pantalla de bloqueo**: rectángulo (ahorro e inversión), línea (ahorro) y círculo (% de ahorro).
 - Si no hay conexión enseña la última respuesta guardada, con su antigüedad.
 
-El «resultado de inversiones» es el mismo de *Patrimonio neto*: ganancia o pérdida de mercado del mes, sin contar lo que
-aportas o retiras. Si no tienes inversiones, esa línea no aparece.
+El «resultado de inversiones» del mes es el de *Patrimonio neto* (ganancia o pérdida de mercado, sin aportaciones ni retiradas).
+El de **hoy** es la columna «HOY» de Inversiones: la variación de la última valoración de cada activo. Los fondos publican su
+precio a la mañana siguiente, así que, si la última valoración es de ayer, el widget dice «ayer». Si no hay inversiones, esas
+líneas no aparecen.
 
 ## 1. Servidor (una vez)
 El punto de acceso es `GET /integrations/widget/month` (solo lectura, solo ese resumen). Está **desactivado** hasta que

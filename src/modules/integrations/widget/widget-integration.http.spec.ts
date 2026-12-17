@@ -31,6 +31,13 @@ describe('GET /integrations/widget/month', () => {
   const netWorthForUser = jest.fn(async () => ({ currency: 'EUR', total: 30651.33, monthDelta: 1003.34, monthDeltaPct: 3.38 }));
   const findFirst = jest.fn(async () => ({ id: 42 }));
   const getCurrentMonthReturn = jest.fn(async () => ({ startValue: 10000, endValue: 10240.09, cashflowNet: 0, profit: 240.09, returnPct: 0.0240 }));
+  const getSummary = jest.fn(async () => ({
+    assets: [
+      { dayProfit: 50, currentValue: 6000, currentValueBase: 6000, lastValuationDate: '2026-12-16T00:00:00.000Z' },
+      { dayProfit: -20, currentValue: 1100, currentValueBase: 1000, lastValuationDate: '2026-12-15T00:00:00.000Z' }, // en otra moneda: -20 * (1000/1100)
+      { dayProfit: null, currentValue: 300, currentValueBase: 300, lastValuationDate: null },
+    ],
+  }));
   const listMonthlySnapshots = jest.fn(async () => [{ startValue: 9000, endValue: 9100, cashflowNet: 0, profit: 100, returnPct: 0.0111 }]);
 
   beforeAll(async () => {
@@ -43,7 +50,7 @@ describe('GET /integrations/widget/month', () => {
         WidgetIntegrationGuard,
         { provide: PrismaService, useValue: { user: { findFirst } } },
         { provide: VidaIntegrationService, useValue: { statsForUser, netWorthForUser } },
-        { provide: InvestmentsService, useValue: { getCurrentMonthReturn, listMonthlySnapshots } },
+        { provide: InvestmentsService, useValue: { getCurrentMonthReturn, listMonthlySnapshots, getSummary } },
       ],
     }).compile();
     app = mod.createNestApplication();
@@ -75,14 +82,17 @@ describe('GET /integrations/widget/month', () => {
 
   it('incluye el resultado de inversiones del mes en curso (en vivo, en %)', async () => {
     const res = await request(app.getHttpServer()).get('/integrations/widget/month').set('Authorization', `Bearer ${TOKEN}`).expect(200);
-    expect(res.body.investmentResult).toEqual({ profit: 240.09, returnPct: 2.4 });
+    // Día: 50 + (-20 · 1000/1100) = 31,82; valor previo = (6000 - 50) + (1000 + 18,18) = 6968,18 -> 0,46%
+    expect(res.body.investmentResult).toEqual({ profit: 240.09, returnPct: 2.4, day: { profit: 31.82, returnPct: 0.46, date: '2026-12-16' } });
     expect(getCurrentMonthReturn).toHaveBeenCalledWith(42);
   });
 
   it('un mes anterior sale de su snapshot mensual', async () => {
     statsForUser.mockResolvedValueOnce({ ...(await statsForUser()), month: '2026-10' });
     const res = await request(app.getHttpServer()).get('/integrations/widget/month?month=2026-10').set('Authorization', `Bearer ${TOKEN}`).expect(200);
-    expect(res.body.investmentResult).toEqual({ profit: 100, returnPct: 1.11 });
+    // Un mes anterior no tiene dato diario.
+    expect(res.body.investmentResult).toEqual({ profit: 100, returnPct: 1.11, day: null });
+    expect(getSummary).not.toHaveBeenCalledWith(expect.anything(), expect.anything());
     expect(listMonthlySnapshots).toHaveBeenCalledWith(42, expect.objectContaining({ from: '2026-10-01T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' }));
   });
 
@@ -94,5 +104,12 @@ describe('GET /integrations/widget/month', () => {
     res = await request(app.getHttpServer()).get('/integrations/widget/month').set('Authorization', `Bearer ${TOKEN}`).expect(200);
     expect(res.body.investmentResult).toBeNull();
     expect(res.body.income).toBe(1685.11);
+  });
+
+  it('si ningún activo tiene variación diaria, day es null pero el mes sigue', async () => {
+    getSummary.mockResolvedValueOnce({ assets: [{ dayProfit: null, currentValue: 10, currentValueBase: 10, lastValuationDate: null }] } as any);
+    const res = await request(app.getHttpServer()).get('/integrations/widget/month').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+    expect(res.body.investmentResult.profit).toBe(240.09);
+    expect(res.body.investmentResult.day).toBeNull();
   });
 });
