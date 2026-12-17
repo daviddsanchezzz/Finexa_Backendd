@@ -2,7 +2,7 @@
 // Variables: icon-color: blue; icon-glyph: chart-line;
 //
 // Muestra: valor de la cartera y, de cada activo de inversión, su resultado del mes y el del último día valorado.
-// Tamaños: pequeño (total), mediano (mapa de calor de hasta 6 activos), grande (total + hasta 6 activos) y pantalla de bloqueo.
+// Tamaños: pequeño (total), mediano (mapa de calor de hasta 6 activos), grande (cuadrícula de hasta 8 activos) y pantalla de bloqueo.
 // Usa el MISMO token que el widget "Finexa mes": si ya lo guardaste, no tienes que volver a escribirlo.
 // El token NO está en el código: se guarda en el llavero de iOS. Instrucciones en docs/scriptable/README.md.
 
@@ -120,54 +120,7 @@ function kv(parent, label, value, valueColor, size = 12) {
   text(row, value, size, valueColor, "semibold", { minScale: 0.7 });
 }
 
-// Tarjeta: etiqueta, valor y una línea de detalle.
-function miniCard(parent, label, value, color, sub, subColor, width) {
-  const c = parent.addStack();
-  c.layoutVertically();
-  c.setPadding(6, 9, 6, 9);
-  c.backgroundColor = C.card;
-  c.cornerRadius = 12;
-  c.size = new Size(width, 0);
-  text(c, label, 10, C.soft, "medium", { minScale: 0.8 });
-  text(c, value, 16, color, "bold", { minScale: 0.6 });
-  text(c, sub || " ", 10, subColor || C.soft, "medium", { minScale: 0.7 });
-}
-
-// Celda de tabla alineada a la derecha, con una o dos líneas (importe y porcentaje).
-function cell(parent, width, top, topColor, bottom, bottomColor, topSize = 12) {
-  const c = parent.addStack();
-  c.layoutVertically();
-  c.size = new Size(width, 0);
-  const l1 = c.addStack();
-  l1.layoutHorizontally();
-  l1.addSpacer();
-  text(l1, top, topSize, topColor, "semibold", { minScale: 0.7 });
-  if (bottom != null) {
-    const l2 = c.addStack();
-    l2.layoutHorizontally();
-    l2.addSpacer();
-    text(l2, bottom, 9, bottomColor, "medium", { minScale: 0.7 });
-  }
-}
-
 const assetName = (a) => a.abbreviation || a.name;
-
-// Cabecera de columnas de la tabla.
-function columnHeader(parent, cols, dLabel, leftLabel = "ACTIVO") {
-  const row = parent.addStack();
-  row.layoutHorizontally();
-  const name = row.addStack();
-  name.layoutHorizontally();
-  text(name, leftLabel, 9, C.faint, "semibold");
-  row.addSpacer();
-  cols.forEach((c) => {
-    const s = row.addStack();
-    s.size = new Size(c.width, 0);
-    s.layoutHorizontally();
-    s.addSpacer();
-    text(s, c.title === "DIA" ? dLabel.toUpperCase() : c.title, 9, C.faint, "semibold");
-  });
-}
 
 // Color de fondo de un recuadro según la variación (verde si sube, rojo si baja; más intenso cuanto más se mueve).
 function heat(p) {
@@ -189,22 +142,60 @@ function moreTile(parent, n, width, height) {
   t.addSpacer();
 }
 
-// Recuadro de un activo: nombre, variación del día en grande y la del mes. `h` decide si es compacto o alto.
-function tile(parent, a, width, height, dLabelTile = "ayer") {
+// Recuadro de un activo, coloreado según su variación del día. Tres variantes:
+//  - "compact" (mediano, 4-6 activos): nombre, variación del día y la del mes.
+//  - "tall" (mediano, hasta 3 activos): lo mismo, con cifras grandes.
+//  - "full" (grande): nombre y valor, resultado del día y del mes en € y %, y una barra con su peso en la cartera.
+// ctx: { dLabel: "ayer"|"hoy", cur, totalValue }
+function tile(parent, a, width, height, kind, ctx) {
   const t = parent.addStack();
   t.layoutVertically();
-  t.setPadding(4, 7, 4, 7);
+  t.setPadding(kind === "full" ? 6 : 4, kind === "full" ? 8 : 7, kind === "full" ? 6 : 4, kind === "full" ? 8 : 7);
   t.size = new Size(width, height);
-  t.cornerRadius = 11;
+  t.cornerRadius = kind === "full" ? 13 : 11;
   const dayPct = a.day && a.day.returnPct != null ? a.day.returnPct : null;
   t.backgroundColor = heat(dayPct);
   const dayTxt = dayPct == null ? "—" : pct(dayPct, 2);
   const monthTxt = a.month.returnPct != null ? pct(a.month.returnPct, 1) : "—";
-  if (height >= 70) {
+  if (kind === "full") {
+    const top = t.addStack();
+    top.layoutHorizontally();
+    top.centerAlignContent();
+    text(top, assetName(a), 11.5, white(0.94), "semibold", { minScale: 0.65 });
+    top.addSpacer(4);
+    text(top, money(a.value, ctx.cur), 10, white(0.72), "medium", { minScale: 0.7 });
+    t.addSpacer();
+    const day = t.addStack();
+    day.layoutHorizontally();
+    day.bottomAlignContent();
+    if (a.day) {
+      text(day, signed(a.day.profit, ctx.cur), 16, C.text, "bold", { minScale: 0.6 });
+      day.addSpacer(5);
+      text(day, dayTxt, 10.5, white(0.88), "semibold", { minScale: 0.7 });
+      day.addSpacer(3);
+      text(day, ctx.dLabel, 8.5, white(0.66), "medium");
+    } else {
+      text(day, "Sin dato del día", 11, white(0.7), "medium");
+    }
+    text(t, `mes ${signed(a.month.profit, ctx.cur)} · ${monthTxt}`, 9.5, white(0.84), "medium", { minScale: 0.65 });
+    t.addSpacer();
+    // Peso del activo en la cartera (la barra va abajo)
+    const barW = width - 16;
+    const track = t.addStack();
+    track.layoutHorizontally();
+    track.size = new Size(barW, 3);
+    track.cornerRadius = 1.5;
+    track.backgroundColor = white(0.2);
+    const share = ctx.totalValue > 0 ? Math.min(Math.max(a.value / ctx.totalValue, 0), 1) : 0;
+    const fill = track.addStack();
+    fill.size = new Size(Math.max(3, share * barW), 3);
+    fill.cornerRadius = 1.5;
+    fill.backgroundColor = white(0.7);
+  } else if (kind === "tall") {
     text(t, assetName(a), 12, white(0.9), "semibold", { minScale: 0.7 });
     t.addSpacer();
     text(t, dayTxt, 20, C.text, "bold", { minScale: 0.6 });
-    text(t, dLabelTile, 9, white(0.7));
+    text(t, ctx.dLabel, 9, white(0.7));
     t.addSpacer(5);
     text(t, `${monthTxt} mes`, 12, white(0.9), "semibold", { minScale: 0.7 });
   } else {
@@ -214,9 +205,63 @@ function tile(parent, a, width, height, dLabelTile = "ayer") {
     r.bottomAlignContent();
     text(r, dayTxt, 14, C.text, "bold", { minScale: 0.6 });
     r.addSpacer(3);
-    text(r, dLabelTile, 8.5, white(0.72), "medium");
+    text(r, ctx.dLabel, 8.5, white(0.72), "medium");
     text(t, `mes ${monthTxt}`, 9, white(0.8), "medium", { minScale: 0.7 });
   }
+}
+
+// Filas de recuadros centradas; la última fila se rellena con huecos para que quede alineada a la izquierda.
+function tileRows(parent, list, perRow, tw, th, gap, kind, ctx) {
+  for (let i = 0; i < list.length; i += perRow) {
+    const r = parent.addStack();
+    r.layoutHorizontally();
+    r.addSpacer();
+    const chunk = list.slice(i, i + perRow);
+    chunk.forEach((x, k) => {
+      if (k > 0) r.addSpacer(gap);
+      if (x.more) moreTile(r, x.more, tw, th);
+      else tile(r, x, tw, th, kind, ctx);
+    });
+    for (let k = chunk.length; list.length > perRow && k < perRow; k++) {
+      r.addSpacer(gap);
+      r.addStack().size = new Size(tw, th); // hueco: mantiene alineada la última fila
+    }
+    r.addSpacer();
+    if (i + perRow < list.length) parent.addSpacer(gap);
+  }
+}
+
+// Cabecera común del mediano y el grande: valor de la cartera y, a la derecha, resultado del mes y del día.
+function portfolioHeader(w, c, big) {
+  if (big) {
+    const top = w.addStack();
+    top.layoutHorizontally();
+    top.centerAlignContent();
+    text(top, "INVERSIONES", 11, C.soft, "semibold");
+    top.addSpacer();
+    text(top, c.footer, 9, C.faint);
+    w.addSpacer(2);
+  }
+  const head = w.addStack();
+  head.layoutHorizontally();
+  head.centerAlignContent();
+  const hl = head.addStack();
+  hl.layoutVertically();
+  if (!big) text(hl, "INVERSIONES", 9, C.soft, "semibold");
+  text(hl, money(c.total.value, c.cur), big ? 30 : 22, C.text, "bold", { minScale: 0.6 });
+  head.addSpacer();
+  const hr = head.addStack();
+  hr.layoutVertically();
+  hr.spacing = 3;
+  [["Mes", c.monthT, 1], [c.dLabel, c.dayT, 2]].forEach(([label, t, dec]) => {
+    const row = hr.addStack();
+    row.layoutHorizontally();
+    row.centerAlignContent();
+    row.addSpacer();
+    text(row, label, big ? 12 : 11, C.soft);
+    row.addSpacer(6);
+    text(row, t ? `${signed(t.profit, c.cur)} · ${pct(t.returnPct, dec)}` : "—", big ? 13 : 12, plColor(t && t.profit), "semibold", { minScale: 0.7 });
+  });
 }
 
 // ── Widgets ─────────────────────────────────────────────────────────────────
@@ -294,96 +339,34 @@ function buildWidget(res, family) {
   }
 
   // ── Mediano: valor y totales arriba, y un "mapa de calor" con un recuadro por activo ──
+  const hdr = { total, monthT, dayT, dLabel, cur, footer };
+  const ctx = { dLabel: dLabel.toLowerCase(), cur, totalValue: Number(total.value) || 0 };
+  const gap = 6;
+  const full = 312; // ancho conservador (cabe en todos los iPhone recientes); las filas van centradas
   if (family === "medium") {
     w.setPadding(11, 12, 10, 12);
-    const head = w.addStack();
-    head.layoutHorizontally();
-    head.centerAlignContent();
-    const hl = head.addStack();
-    hl.layoutVertically();
-    text(hl, "INVERSIONES", 9, C.soft, "semibold");
-    text(hl, money(total.value, cur), 22, C.text, "bold", { minScale: 0.6 });
-    head.addSpacer();
-    const hr = head.addStack();
-    hr.layoutVertically();
-    hr.spacing = 3;
-    [["Mes", monthT, 1], [dLabel, dayT, 2]].forEach(([label, t, dec]) => {
-      const row = hr.addStack();
-      row.layoutHorizontally();
-      row.centerAlignContent();
-      row.addSpacer();
-      text(row, label, 11, C.soft);
-      row.addSpacer(6);
-      text(row, t ? `${signed(t.profit, cur)} · ${pct(t.returnPct, dec)}` : "—", 12, plColor(t && t.profit), "semibold", { minScale: 0.7 });
-    });
+    portfolioHeader(w, hdr, false);
     w.addSpacer(6);
-
-    const gap = 6;
-    const full = 312; // ancho conservador del mediano (cabe en todos los iPhone recientes); las filas van centradas
-    const rowsOf = (list, perRow, tw, th) => {
-      for (let i = 0; i < list.length; i += perRow) {
-        const r = w.addStack();
-        r.layoutHorizontally();
-        r.spacing = gap;
-        r.addSpacer();
-        const chunk = list.slice(i, i + perRow);
-        chunk.forEach((x) => (x.more ? moreTile(r, x.more, tw, th) : tile(r, x, tw, th, dLabel.toLowerCase())));
-        if (list.length > perRow) for (let k = chunk.length; k < perRow; k++) r.addStack().size = new Size(tw, th); // hueco: mantiene alineada la última fila
-        r.addSpacer();
-        if (i + perRow < list.length) w.addSpacer(gap);
-      }
-    };
     if (assets.length <= 3) {
       // Pocos activos: recuadros altos en una sola fila.
-      const tw = (full - gap * (assets.length - 1)) / assets.length;
-      rowsOf(assets, 3, Math.min(tw, 160), 72);
+      const tw = Math.min((full - gap * (assets.length - 1)) / assets.length, 160);
+      tileRows(w, assets, 3, tw, 72, gap, "tall", ctx);
     } else {
       // Dos filas de 3; si hay más de 6, el sexto recuadro dice cuántos faltan.
       const list = assets.length > 6 ? [...assets.slice(0, 5), { more: assets.length - 5 }] : assets;
-      rowsOf(list, 3, (full - gap * 2) / 3, 46);
+      tileRows(w, list, 3, (full - gap * 2) / 3, 46, gap, "compact", ctx);
     }
     return w;
   }
 
-  // ── Grande: valor, tarjetas de mes y día, y hasta 6 activos con valor, mes y día ──
-  w.setPadding(14, 14, 12, 14);
-  const inner = 314;
-  const top = w.addStack();
-  top.layoutHorizontally();
-  top.centerAlignContent();
-  text(top, "INVERSIONES", 12, C.soft, "semibold");
-  top.addSpacer();
-  text(top, footer, 9, C.faint);
-  w.addSpacer(3);
-  text(w, "Valor de la cartera", 10, C.faint);
-  text(w, money(total.value, cur), 34, C.text, "bold", { minScale: 0.6 });
+  // ── Grande: la misma cabecera y una cuadrícula de 2 columnas con hasta 8 activos (valor, día, mes y peso) ──
+  w.setPadding(12, 14, 12, 14);
+  portfolioHeader(w, hdr, true);
   w.addSpacer(8);
-  const cards = w.addStack();
-  cards.layoutHorizontally();
-  cards.spacing = 8;
-  const half = (inner - 8) / 2;
-  miniCard(cards, "Este mes", monthT ? signed(monthT.profit, cur) : "—", plColor(monthT && monthT.profit), monthT && monthT.returnPct != null ? pct(monthT.returnPct, 1) : "", plColor(monthT && monthT.profit), half);
-  miniCard(cards, dLabel === "Hoy" ? "Hoy" : "Ayer", dayT ? signed(dayT.profit, cur) : "—", plColor(dayT && dayT.profit), dayT && dayT.returnPct != null ? pct(dayT.returnPct, 2) : "sin dato", plColor(dayT && dayT.profit), half);
-  w.addSpacer(10);
-  const cols = [{ title: "VALOR", width: 64 }, { title: "MES", width: 78 }, { title: "DIA", width: 70 }];
-  columnHeader(w, cols, dLabel);
-  w.addSpacer(4);
-  const shown = assets.length > 6 ? assets.slice(0, 5) : assets;
-  shown.forEach((a, i) => {
-    const r = w.addStack();
-    r.layoutHorizontally();
-    r.centerAlignContent();
-    text(r, assetName(a), 12, C.text, "medium", { minScale: 0.7 });
-    r.addSpacer();
-    cell(r, 64, money(a.value, cur), C.soft, null, C.faint, 11);
-    cell(r, 78, signed(a.month.profit, cur), plColor(a.month.profit), a.month.returnPct != null ? pct(a.month.returnPct, 1) : " ", plColor(a.month.profit));
-    cell(r, 70, a.day ? signed(a.day.profit, cur) : "—", plColor(a.day && a.day.profit), a.day && a.day.returnPct != null ? pct(a.day.returnPct, 2) : " ", plColor(a.day && a.day.profit));
-    if (i < shown.length - 1) w.addSpacer(4);
-  });
-  if (assets.length > shown.length) {
-    w.addSpacer(3);
-    text(w, `+${assets.length - shown.length} más`, 10, C.faint);
-  }
+  const list = assets.length > 8 ? [...assets.slice(0, 7), { more: assets.length - 7 }] : assets;
+  const rows = Math.ceil(list.length / 2);
+  const th = Math.max(62, Math.min(84, Math.floor((262 - (rows - 1) * gap) / rows)));
+  tileRows(w, list, 2, (full - gap) / 2, th, gap, "full", ctx);
   return w;
 }
 
