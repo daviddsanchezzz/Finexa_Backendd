@@ -256,7 +256,7 @@ function buildWidget(res, family) {
     kv(w, "Gastos", money(d.expenses, cur), C.text, 11);
     if (inv) {
       w.addSpacer(2);
-      kv(w, "Inversión mes", signed(inv.profit, cur), plColor(inv.profit), 11);
+      kv(w, "Rentabilidad", signed(inv.profit, cur), plColor(inv.profit), 11);
     }
     return w;
   }
