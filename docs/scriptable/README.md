@@ -44,3 +44,16 @@ Prueba: `curl -H "Authorization: Bearer <token>" https://finexabackendd-producti
 - Los datos salen de las mismas reglas que la pantalla de inicio de Finexa (sin transferencias ni movimientos excluidos
   de estadísticas).
 - Con la pantalla bloqueada, las cifras se ven. Si no quieres eso, usa solo el widget de inicio.
+
+## Widget "Inversiones" (`finexa-inversiones.js`)
+
+Segundo widget, independiente del de «Finexa mes». Muestra el valor de la cartera y, de cada activo de inversión, su resultado del
+**mes** y del **último día valorado** («Hoy» si ya hay valoración de hoy; si no, «Ayer»).
+
+- **Datos:** `GET /integrations/widget/investments` (mismo token `FINEXA_WIDGET_TOKEN`, solo lectura). Devuelve el total (valor, mes y día)
+  y hasta 12 activos por valor, en la moneda base, sin movimientos ni aportaciones.
+- **Tamaños:** pequeño (total), mediano (total + hasta 4 activos), grande (total + hasta 6 activos) y pantalla de bloqueo.
+- **Instalación:** en Scriptable, **+** → pega `finexa-inversiones.js` → ponle de nombre «Finexa inversiones». Usa el mismo token que
+  «Finexa mes» (llavero de iOS): si ya lo guardaste, no hace falta repetirlo. Después añade el widget y elígelo en «Editar widget → Script».
+- **Actualización:** igual que el otro (iOS decide, ~30 min). Los precios de los fondos se guardan a las 10:00 y a las 18:00, hora de Madrid.
+
