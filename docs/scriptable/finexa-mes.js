@@ -150,7 +150,9 @@ function miniCard(parent, label, value, color, sub, subColor, width) {
 }
 
 function dailyChart(values, width, height, todayIdx) {
-  const max = Math.max(...values, 1);
+  // Si un solo día se dispara (p. ej. una compra grande el día 1), esa barra se recorta para que el resto se lea.
+  const sorted = [...values].sort((a, b) => b - a);
+  const max = Math.max(sorted[0] > 2.5 * (sorted[1] || 0) && sorted[1] > 0 ? sorted[1] * 1.3 : sorted[0], 1);
   const dc = new DrawContext();
   dc.size = new Size(width, height);
   dc.opaque = false;
@@ -159,7 +161,7 @@ function dailyChart(values, width, height, todayIdx) {
   const gap = 2;
   const barW = Math.max(2, (width - gap * (n - 1)) / n);
   values.forEach((v, i) => {
-    const h = Math.max(v > 0 ? 3 : 1.5, (v / max) * height);
+    const h = Math.max(v > 0 ? 3 : 1.5, Math.min(v / max, 1) * height);
     dc.setFillColor(i === todayIdx ? C.accent : i > todayIdx ? white(0.18) : white(0.85));
     dc.fillRect(new Rect(i * (barW + gap), height - h, barW, h));
   });
@@ -336,12 +338,12 @@ function buildWidget(res, family) {
   }
   w.addSpacer(10);
   const todayIdx = Math.max(0, new Date(d.generatedAt || Date.now()).getDate() - 1);
-  const chart = w.addImage(dailyChart(d.dailyExpenses, inner, 34, todayIdx));
-  chart.imageSize = new Size(inner, 34);
+  const chart = w.addImage(dailyChart(d.dailyExpenses, inner, 40, todayIdx));
+  chart.imageSize = new Size(inner, 40);
   w.addSpacer(2);
   text(w, "Gasto por día", 10, C.faint);
   w.addSpacer(8);
-  categoryRows(w, d.topCategories || [], cur, inner, 3);
+  categoryRows(w, d.topCategories || [], cur, inner, 4);
   return w;
 }
 
