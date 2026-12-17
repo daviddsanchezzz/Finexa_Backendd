@@ -4,11 +4,14 @@ Finexa es una PWA y iOS no permite widgets propios para PWAs, así que el widget
 **Scriptable**. Un script pide el resumen del mes a tu backend y lo dibuja en la pantalla de inicio o de bloqueo.
 
 ## Qué muestra
-- **Pequeño**: ahorro del mes, % de ingresos ahorrado, ingresos y gastos.
-- **Mediano**: lo anterior + comparación de gastos con el mes anterior + patrimonio y su variación del mes.
-- **Grande**: ahorro, ingresos, gastos, patrimonio, gráfica de gasto por día y las 4 categorías principales.
+- **Pequeño**: ahorro del mes, % de ingresos ahorrado, ingresos, gastos y resultado de inversiones.
+- **Mediano**: ahorro, ingresos, gastos, comparación con el mes anterior, patrimonio y su variación, y el resultado de inversiones del mes.
+- **Grande**: ahorro, ingresos, gastos, patrimonio, resultado de inversiones, gráfica de gasto por día y las 4 categorías principales.
 - **Pantalla de bloqueo**: rectángulo (ahorro y gastos), línea (ahorro) y círculo (% de ahorro).
 - Si no hay conexión enseña la última respuesta guardada, con su antigüedad.
+
+El «resultado de inversiones» es el mismo de *Patrimonio neto*: ganancia o pérdida de mercado del mes, sin contar lo que
+aportas o retiras. Si no tienes inversiones, esa línea no aparece.
 
 ## 1. Servidor (una vez)
 El punto de acceso es `GET /integrations/widget/month` (solo lectura, solo ese resumen). Está **desactivado** hasta que
