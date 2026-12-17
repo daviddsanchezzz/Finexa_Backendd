@@ -241,7 +241,7 @@ function buildWidget(res, family) {
 
   brandBackground(w);
 
-  // ── Pequeño: ahorro y el resultado de inversiones (mes y día) ──
+  // ── Pequeño: ahorro, ingresos, gastos y rentabilidad de inversiones del mes ──
   if (family === "small") {
     w.setPadding(13, 14, 12, 14);
     text(w, month.toUpperCase(), 11, C.soft, "semibold");
@@ -251,14 +251,12 @@ function buildWidget(res, family) {
     w.addSpacer(3);
     pill(w, `${Math.round(d.savingsRate)}% de tus ingresos`);
     w.addSpacer();
+    kv(w, "Ingresos", money(d.income, cur), C.text, 11);
+    w.addSpacer(2);
+    kv(w, "Gastos", money(d.expenses, cur), C.text, 11);
     if (inv) {
+      w.addSpacer(2);
       kv(w, "Inversión mes", signed(inv.profit, cur), plColor(inv.profit), 11);
-      w.addSpacer(2);
-      kv(w, `Inversión ${dLabel.toLowerCase()}`, day ? signed(day.profit, cur) : "—", day ? plColor(day.profit) : C.faint, 11);
-    } else {
-      kv(w, "Ingresos", money(d.income, cur), C.text, 11);
-      w.addSpacer(2);
-      kv(w, "Gastos", money(d.expenses, cur), C.text, 11);
     }
     return w;
   }
