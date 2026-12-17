@@ -29,7 +29,7 @@ describe('GET /integrations/widget/month', () => {
     comparison: { expensesPct: -37.5, incomePct: 0.07 },
   }));
   const netWorthForUser = jest.fn(async () => ({ currency: 'EUR', total: 30651.33, monthDelta: 1003.34, monthDeltaPct: 3.38 }));
-  const findFirst = jest.fn(async () => ({ id: 42 }));
+  const findFirst = jest.fn(async () => ({ id: 42, currency: 'EUR' }));
   const getCurrentMonthReturn = jest.fn(async () => ({ startValue: 10000, endValue: 10240.09, cashflowNet: 0, profit: 240.09, returnPct: 0.0240 }));
   const getSummary = jest.fn(async () => ({
     assets: [
@@ -111,5 +111,52 @@ describe('GET /integrations/widget/month', () => {
     const res = await request(app.getHttpServer()).get('/integrations/widget/month').set('Authorization', `Bearer ${TOKEN}`).expect(200);
     expect(res.body.investmentResult.profit).toBe(240.09);
     expect(res.body.investmentResult.day).toBeNull();
+  });
+
+  describe('GET /integrations/widget/investments', () => {
+    const asset = (over: any) => ({
+      name: 'Fondo', abbreviation: null, currency: 'EUR', currentValue: 1000, currentValueBase: 1000,
+      monthProfit: 10, monthReturnPct: 0.01, dayProfit: 5, dayReturnPct: 0.005, lastValuationDate: '2026-12-16T00:00:00.000Z', ...over,
+    });
+
+    it('sin token 401', async () => {
+      await request(app.getHttpServer()).get('/integrations/widget/investments').expect(401);
+    });
+
+    it('devuelve total y cada activo (valor, mes y día) en moneda base, de mayor a menor, sin cachear', async () => {
+      getSummary.mockResolvedValue({
+        assets: [
+          asset({ name: 'Pequeño', abbreviation: 'PEQ', currentValue: 500, currentValueBase: 500, monthProfit: -5, monthReturnPct: -0.01, dayProfit: 2, dayReturnPct: 0.004 }),
+          asset({ name: 'Grande', currentValue: 6000, currentValueBase: 6000, monthProfit: 120, monthReturnPct: 0.02, dayProfit: 60, dayReturnPct: 0.01 }),
+          // En dólares: valor 1100 USD = 1000 EUR -> factor 1000/1100.
+          asset({ name: 'En dólares', currency: 'USD', currentValue: 1100, currentValueBase: 1000, monthProfit: -110, monthReturnPct: -0.1, dayProfit: null, dayReturnPct: null, lastValuationDate: null }),
+          asset({ name: 'Vacío', currentValue: 0, currentValueBase: 0, monthProfit: 0, monthReturnPct: null, dayProfit: null, dayReturnPct: null }),
+        ],
+      } as any);
+      const res = await request(app.getHttpServer()).get('/integrations/widget/investments').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body.currency).toBe('EUR');
+      expect(res.body.assets.map((a: any) => a.name)).toEqual(['Grande', 'En dólares', 'Pequeño']); // sin "Vacío", por valor
+      expect(res.body.assets[0]).toEqual({
+        name: 'Grande', abbreviation: null, currency: 'EUR', value: 6000,
+        month: { profit: 120, returnPct: 2 }, day: { profit: 60, returnPct: 1, date: '2026-12-16' },
+      });
+      // En dólares: el resultado del mes se pasa a euros (-110 · 1000/1100 = -100); sin dato diario.
+      expect(res.body.assets[1]).toMatchObject({ currency: 'USD', value: 1000, month: { profit: -100, returnPct: -10 }, day: null });
+      expect(res.body.assets[2]).toMatchObject({ abbreviation: 'PEQ', value: 500 });
+      // Total: el valor suma los activos mostrados; el mes sale del resultado de cartera (igual que /month).
+      expect(res.body.total.value).toBe(7500);
+      expect(res.body.total.month).toEqual({ profit: 240.09, returnPct: 2.4 });
+      expect(res.body.total.day).toMatchObject({ date: '2026-12-16' });
+      expect(Object.keys(res.body)).not.toContain('wallets');
+    });
+
+    it('sin inversiones: lista vacía y total a 0; el resto de respuestas no se rompe', async () => {
+      getSummary.mockResolvedValue({ assets: [] } as any);
+      getCurrentMonthReturn.mockResolvedValueOnce({ startValue: 0, endValue: 0, cashflowNet: 0, profit: 0, returnPct: null } as any);
+      const res = await request(app.getHttpServer()).get('/integrations/widget/investments').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+      expect(res.body.assets).toEqual([]);
+      expect(res.body.total).toEqual({ value: 0, month: null, day: null });
+    });
   });
 });

@@ -10,6 +10,13 @@ import { WidgetIntegrationService } from './widget-integration.service';
 export class WidgetIntegrationController {
   constructor(private readonly service: WidgetIntegrationService) {}
 
+  /** Resumen de todas las inversiones (valor, resultado del mes y del día por activo) para el widget "Inversiones". */
+  @Get('investments')
+  @Header('Cache-Control', 'no-store')
+  investments() {
+    return this.service.investmentsOverview();
+  }
+
   @Get('month')
   @Header('Cache-Control', 'no-store')
   month(@Query('month') month?: string) {
