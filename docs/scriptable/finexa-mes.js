@@ -33,6 +33,7 @@ const monthName = (ym) => {
   const s = new Date(ym + "-01T12:00:00").toLocaleDateString("es-ES", { month: "long" });
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
+const plColor = (n) => (n >= 0 ? COLOR.good : COLOR.bad); // ganancia verde, pérdida roja
 const ageText = (iso) => {
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   return min < 2 ? "ahora" : min < 90 ? `hace ${min} min` : `hace ${Math.round(min / 60)} h`;
@@ -162,6 +163,7 @@ function buildWidget(res, family) {
   const goodSavings = d.savings >= 0;
   const savingsColor = goodSavings ? COLOR.good : COLOR.bad;
   const month = monthName(d.month);
+  const inv = d.investmentResult; // resultado de inversiones del mes; null si no hay inversiones
   const footer = res.stale ? `Sin conexión · ${ageText(res.savedAt)}` : `Actualizado ${ageText(res.savedAt)}`;
 
   const w = new ListWidget();
@@ -197,6 +199,7 @@ function buildWidget(res, family) {
     w.addSpacer();
     statLine(w, "Ingresos", money(d.income, cur), COLOR.text, 12);
     statLine(w, "Gastos", money(d.expenses, cur), COLOR.text, 12);
+    if (inv) statLine(w, "Inversión", signed(inv.profit, cur), plColor(inv.profit), 12);
     return w;
   }
 
@@ -211,6 +214,11 @@ function buildWidget(res, family) {
     text(left, "Ahorro", 12, COLOR.muted);
     text(left, signed(d.savings, cur), 28, savingsColor, "bold", { minScale: 0.6 });
     text(left, `${Math.round(d.savingsRate)}% de tus ingresos`, 11, COLOR.muted, "regular", { minScale: 0.8 });
+    if (inv) {
+      left.addSpacer(8);
+      text(left, "Inversión este mes", 11, COLOR.muted);
+      text(left, signed(inv.profit, cur), 15, plColor(inv.profit), "semibold", { minScale: 0.7 });
+    }
     row.addSpacer(16);
     const right = row.addStack();
     right.layoutVertically();
@@ -244,6 +252,7 @@ function buildWidget(res, family) {
   statLine(side, "Ingresos", money(d.income, cur), COLOR.text);
   statLine(side, "Gastos", money(d.expenses, cur), COLOR.text);
   statLine(side, "Patrimonio", money(d.netWorth.total, cur), COLOR.text);
+  if (inv) statLine(side, "Inversión", signed(inv.profit, cur), plColor(inv.profit));
   w.addSpacer(10);
   const chart = w.addImage(dailyChart(d.dailyExpenses, inner, 38, COLOR.accent));
   chart.imageSize = new Size(inner, 38);

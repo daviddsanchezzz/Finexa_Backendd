@@ -3,6 +3,8 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { VidaIntegrationService } from '../vida/vida-integration.service';
+import { InvestmentsService } from '../../investments/investments.service';
+import { currentMonthKey } from '../vida/vida-integration.utils';
 import { WidgetIntegrationController } from './widget-integration.controller';
 import { WidgetIntegrationGuard } from './widget-integration.guard';
 import { WidgetIntegrationService } from './widget-integration.service';
@@ -12,7 +14,7 @@ const TOKEN = 'k'.repeat(40);
 describe('GET /integrations/widget/month', () => {
   let app: INestApplication;
   const statsForUser = jest.fn(async () => ({
-    month: '2026-12',
+    month: currentMonthKey(),
     totals: { income: 1685.11, expenses: 849.76, investment: 0, balance: 835.35, savingsRate: 49.57 },
     byCategory: [
       { id: 13, name: 'Compras', emoji: '🛍️', color: '#F48FB1', total: 600, count: 1, pct: 70.6 },
@@ -28,6 +30,8 @@ describe('GET /integrations/widget/month', () => {
   }));
   const netWorthForUser = jest.fn(async () => ({ currency: 'EUR', total: 30651.33, monthDelta: 1003.34, monthDeltaPct: 3.38 }));
   const findFirst = jest.fn(async () => ({ id: 42 }));
+  const getCurrentMonthReturn = jest.fn(async () => ({ startValue: 10000, endValue: 10240.09, cashflowNet: 0, profit: 240.09, returnPct: 0.0240 }));
+  const listMonthlySnapshots = jest.fn(async () => [{ startValue: 9000, endValue: 9100, cashflowNet: 0, profit: 100, returnPct: 0.0111 }]);
 
   beforeAll(async () => {
     process.env.FINEXA_WIDGET_TOKEN = TOKEN;
@@ -39,6 +43,7 @@ describe('GET /integrations/widget/month', () => {
         WidgetIntegrationGuard,
         { provide: PrismaService, useValue: { user: { findFirst } } },
         { provide: VidaIntegrationService, useValue: { statsForUser, netWorthForUser } },
+        { provide: InvestmentsService, useValue: { getCurrentMonthReturn, listMonthlySnapshots } },
       ],
     }).compile();
     app = mod.createNestApplication();
@@ -52,12 +57,12 @@ describe('GET /integrations/widget/month', () => {
   });
 
   it('con token devuelve un resumen compacto, sin cachear, del usuario configurado', async () => {
-    const res = await request(app.getHttpServer()).get('/integrations/widget/month?month=2026-12').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+    const res = await request(app.getHttpServer()).get(`/integrations/widget/month?month=${currentMonthKey()}`).set('Authorization', `Bearer ${TOKEN}`).expect(200);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(findFirst).toHaveBeenCalled();
-    expect(statsForUser).toHaveBeenCalledWith(42, '2026-12');
+    expect(statsForUser).toHaveBeenCalledWith(42, currentMonthKey());
     expect(res.body).toMatchObject({
-      month: '2026-12', currency: 'EUR', income: 1685.11, expenses: 849.76, savings: 835.35, savingsRate: 49.57,
+      month: currentMonthKey(), currency: 'EUR', income: 1685.11, expenses: 849.76, savings: 835.35, savingsRate: 49.57,
       expensesPct: -37.5, previousExpenses: 1359.67, netWorth: { total: 30651.33, monthDelta: 1003.34 },
     });
     // Solo las 4 categorías principales, sin movimientos ni carteras individuales.
@@ -66,5 +71,28 @@ describe('GET /integrations/widget/month', () => {
     expect(res.body.dailyExpenses).toEqual([849.76, 0]);
     expect(Object.keys(res.body)).not.toContain('wallets');
     expect(Object.keys(res.body)).not.toContain('items');
+  });
+
+  it('incluye el resultado de inversiones del mes en curso (en vivo, en %)', async () => {
+    const res = await request(app.getHttpServer()).get('/integrations/widget/month').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+    expect(res.body.investmentResult).toEqual({ profit: 240.09, returnPct: 2.4 });
+    expect(getCurrentMonthReturn).toHaveBeenCalledWith(42);
+  });
+
+  it('un mes anterior sale de su snapshot mensual', async () => {
+    statsForUser.mockResolvedValueOnce({ ...(await statsForUser()), month: '2026-10' });
+    const res = await request(app.getHttpServer()).get('/integrations/widget/month?month=2026-10').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+    expect(res.body.investmentResult).toEqual({ profit: 100, returnPct: 1.11 });
+    expect(listMonthlySnapshots).toHaveBeenCalledWith(42, expect.objectContaining({ from: '2026-10-01T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' }));
+  });
+
+  it('sin inversiones (todo a 0) o si falla el cálculo, investmentResult es null y el resto sigue funcionando', async () => {
+    getCurrentMonthReturn.mockResolvedValueOnce({ startValue: 0, endValue: 0, cashflowNet: 0, profit: 0, returnPct: null } as any);
+    let res = await request(app.getHttpServer()).get('/integrations/widget/month').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+    expect(res.body.investmentResult).toBeNull();
+    getCurrentMonthReturn.mockRejectedValueOnce(new Error('boom'));
+    res = await request(app.getHttpServer()).get('/integrations/widget/month').set('Authorization', `Bearer ${TOKEN}`).expect(200);
+    expect(res.body.investmentResult).toBeNull();
+    expect(res.body.income).toBe(1685.11);
   });
 });
