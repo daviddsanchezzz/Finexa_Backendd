@@ -89,7 +89,8 @@ async function loadData() {
     req.timeoutInterval = 15;
     const data = await req.loadJSON();
     const status = req.response ? req.response.statusCode : 0;
-    if (status === 401 || status === 404) return { error: "Token incorrecto", cached };
+    if (status === 401) return { error: "Token incorrecto", cached };
+    if (status === 404) return { error: "Servidor sin actualizar", cached };
     if (status !== 200 || !data || !data.total || !Array.isArray(data.assets)) throw new Error("Respuesta inesperada " + status);
     const saved = { savedAt: new Date().toISOString(), data };
     fm.writeString(cachePath, JSON.stringify(saved));
