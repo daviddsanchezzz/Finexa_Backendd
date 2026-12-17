@@ -153,12 +153,12 @@ function cell(parent, width, top, topColor, bottom, bottomColor, topSize = 12) {
 const assetName = (a) => a.abbreviation || a.name;
 
 // Cabecera de columnas de la tabla.
-function columnHeader(parent, cols, dLabel) {
+function columnHeader(parent, cols, dLabel, leftLabel = "ACTIVO") {
   const row = parent.addStack();
   row.layoutHorizontally();
   const name = row.addStack();
   name.layoutHorizontally();
-  text(name, "ACTIVO", 9, C.faint, "semibold");
+  text(name, leftLabel, 9, C.faint, "semibold");
   row.addSpacer();
   cols.forEach((c) => {
     const s = row.addStack();
@@ -167,6 +167,14 @@ function columnHeader(parent, cols, dLabel) {
     s.addSpacer();
     text(s, c.title === "DIA" ? dLabel.toUpperCase() : c.title, 9, C.faint, "semibold");
   });
+}
+
+// Bloque del panel de totales: etiqueta, importe y porcentaje.
+function totalStat(parent, label, t, dec, cur) {
+  const color = plColor(t && t.profit);
+  text(parent, label, 9, C.soft, "medium");
+  text(parent, t ? signed(t.profit, cur) : "—", 14, color, "bold", { minScale: 0.6 });
+  text(parent, t && t.returnPct != null ? pct(t.returnPct, dec) : " ", 9, color, "medium", { minScale: 0.7 });
 }
 
 // ── Widgets ─────────────────────────────────────────────────────────────────
@@ -243,49 +251,47 @@ function buildWidget(res, family) {
     return w;
   }
 
-  // ── Mediano: total y hasta 4 activos en una línea cada uno ──
+  // ── Mediano: panel de totales a la izquierda y la lista de activos (mes y día) a la derecha ──
   if (family === "medium") {
-    w.setPadding(12, 14, 11, 14);
-    const top = w.addStack();
-    top.layoutHorizontally();
-    top.centerAlignContent();
-    text(top, `INVERSIONES · ${money(total.value, cur)}`, 11, C.soft, "semibold");
-    top.addSpacer();
-    text(top, footer, 9, C.faint);
-    w.addSpacer(5);
-    const cols = [{ title: "MES", width: 96 }, { title: "DIA", width: 84 }];
-    columnHeader(w, cols, dLabel);
-    w.addSpacer(3);
-    // Fila del total
-    const tr = w.addStack();
-    tr.layoutHorizontally();
-    tr.centerAlignContent();
-    tr.setPadding(3, 7, 3, 7);
-    tr.backgroundColor = C.card;
-    tr.cornerRadius = 8;
-    text(tr, "Total", 12, C.text, "bold");
-    tr.addSpacer();
-    cell(tr, 96 - 4, monthT ? `${signed(monthT.profit, cur)}  ${pct(monthT.returnPct, 1)}`.trim() : "—", plColor(monthT && monthT.profit), null, C.faint, 11);
-    cell(tr, 84 - 6, dayT ? signed(dayT.profit, cur) : "—", plColor(dayT && dayT.profit), null, C.faint, 11);
-    w.addSpacer(4);
-    const mShown = assets.length > 4 ? assets.slice(0, 3) : assets;
+    const H = 121; // alto útil del contenido (el mediano más pequeño deja ~119)
+    w.setPadding(10, 12, 10, 12);
+    const body = w.addStack();
+    body.layoutHorizontally();
+    body.spacing = 10;
+
+    // Izquierda: valor de la cartera y resultado del mes y del día
+    const left = body.addStack();
+    left.layoutVertically();
+    left.setPadding(8, 10, 8, 10);
+    left.backgroundColor = C.card;
+    left.cornerRadius = 16;
+    left.size = new Size(108, H);
+    text(left, "INVERSIONES", 9, C.soft, "semibold", { minScale: 0.8 });
+    left.addSpacer(2);
+    text(left, money(total.value, cur), 21, C.text, "bold", { minScale: 0.55 });
+    left.addSpacer();
+    totalStat(left, "Este mes", monthT, 1, cur);
+    left.addSpacer(6);
+    totalStat(left, dLabel, dayT, 2, cur);
+
+    // Derecha: cabecera + hasta 4 activos (si hay más, 3 y «+N más»)
+    const right = body.addStack();
+    right.layoutVertically();
+    right.size = new Size(0, H);
+    const cols = [{ title: "MES", width: 66 }, { title: "DIA", width: 58 }];
+    const mShown = assets.slice(0, 4);
+    columnHeader(right, cols, dLabel, assets.length > mShown.length ? `ACTIVO · +${assets.length - mShown.length} más` : "ACTIVO");
+    right.addSpacer(4);
     mShown.forEach((a, i) => {
-      const r = w.addStack();
+      const r = right.addStack();
       r.layoutHorizontally();
       r.centerAlignContent();
-      r.setPadding(0, 7, 0, 7);
       text(r, assetName(a), 12, C.text, "medium", { minScale: 0.7 });
       r.addSpacer();
-      cell(r, 96 - 4, `${signed(a.month.profit, cur)}  ${pct(a.month.returnPct, 1)}`.trim(), plColor(a.month.profit), null, C.faint, 11);
-      cell(r, 84 - 6, a.day ? signed(a.day.profit, cur) : "—", plColor(a.day && a.day.profit), null, C.faint, 11);
-      if (i < mShown.length - 1) w.addSpacer(3);
+      cell(r, 66, signed(a.month.profit, cur), plColor(a.month.profit), a.month.returnPct != null ? pct(a.month.returnPct, 1) : " ", plColor(a.month.profit), 11);
+      cell(r, 58, a.day ? signed(a.day.profit, cur) : "—", plColor(a.day && a.day.profit), a.day && a.day.returnPct != null ? pct(a.day.returnPct, 2) : " ", plColor(a.day && a.day.profit), 11);
+      if (i < mShown.length - 1) right.addSpacer(4);
     });
-    if (assets.length > mShown.length) {
-      w.addSpacer(2);
-      const more = w.addStack();
-      more.setPadding(0, 7, 0, 7);
-      text(more, `+${assets.length - mShown.length} más`, 10, C.faint);
-    }
     return w;
   }
 
