@@ -146,13 +146,13 @@ function moreTile(parent, n, width, height) {
 // Recuadro de un activo, coloreado según su variación del día. Tres variantes:
 //  - "compact" (mediano, 4-6 activos): nombre, variación del día y la del mes.
 //  - "tall" (mediano, hasta 3 activos): lo mismo, con cifras grandes.
-//  - "full" (grande): nombre y valor, el resultado del MES en grande (€ y %), el del día debajo en pequeño, y una barra con su
-//    peso en la cartera. El color sigue al resultado del mes.
-// ctx: { dLabel: "ayer"|"hoy", cur, totalValue }
+//  - "full" (grande): nombre y valor, el resultado del MES en grande (€ y %) y el del día debajo en pequeño.
+//    El color sigue al resultado del mes.
+// ctx: { dLabel: "ayer"|"hoy", cur }
 function tile(parent, a, width, height, kind, ctx) {
   const t = parent.addStack();
   t.layoutVertically();
-  t.setPadding(kind === "full" ? 6 : 4, kind === "full" ? 8 : 7, kind === "full" ? 6 : 4, kind === "full" ? 8 : 7);
+  t.setPadding(kind === "full" ? 5 : 4, kind === "full" ? 9 : 7, kind === "full" ? 5 : 4, kind === "full" ? 9 : 7);
   t.size = new Size(width, height);
   t.cornerRadius = kind === "full" ? 13 : 11;
   const dayPct = a.day && a.day.returnPct != null ? a.day.returnPct : null;
@@ -170,25 +170,12 @@ function tile(parent, a, width, height, kind, ctx) {
     const mon = t.addStack();
     mon.layoutHorizontally();
     mon.bottomAlignContent();
-    text(mon, signed(a.month.profit, ctx.cur), 16, C.text, "bold", { minScale: 0.6 });
+    text(mon, signed(a.month.profit, ctx.cur), 21, C.text, "bold", { minScale: 0.6 });
     mon.addSpacer(5);
-    text(mon, monthTxt, 10.5, white(0.88), "semibold", { minScale: 0.7 });
+    text(mon, monthTxt, 11.5, white(0.9), "semibold", { minScale: 0.7 });
     mon.addSpacer(3);
     text(mon, "mes", 8.5, white(0.66), "medium");
     text(t, a.day ? `${ctx.dLabel} ${signed(a.day.profit, ctx.cur)} · ${dayTxt}` : `${ctx.dLabel}: sin dato`, 9.5, white(0.84), "medium", { minScale: 0.65 });
-    t.addSpacer();
-    // Peso del activo en la cartera (la barra va abajo)
-    const barW = width - 16;
-    const track = t.addStack();
-    track.layoutHorizontally();
-    track.size = new Size(barW, 3);
-    track.cornerRadius = 1.5;
-    track.backgroundColor = white(0.2);
-    const share = ctx.totalValue > 0 ? Math.min(Math.max(a.value / ctx.totalValue, 0), 1) : 0;
-    const fill = track.addStack();
-    fill.size = new Size(Math.max(3, share * barW), 3);
-    fill.cornerRadius = 1.5;
-    fill.backgroundColor = white(0.7);
   } else if (kind === "tall") {
     text(t, assetName(a), 12, white(0.9), "semibold", { minScale: 0.7 });
     t.addSpacer();
@@ -338,7 +325,7 @@ function buildWidget(res, family) {
 
   // ── Mediano: valor y totales arriba, y un "mapa de calor" con un recuadro por activo ──
   const hdr = { total, monthT, dayT, dLabel, cur, footer };
-  const ctx = { dLabel: dLabel.toLowerCase(), cur, totalValue: Number(total.value) || 0 };
+  const ctx = { dLabel: dLabel.toLowerCase(), cur };
   const gap = 6;
   const full = 312; // ancho conservador (cabe en todos los iPhone recientes); las filas van centradas
   if (family === "medium") {
@@ -360,10 +347,10 @@ function buildWidget(res, family) {
   // ── Grande: la misma cabecera y una cuadrícula de 2 columnas con hasta 8 activos (valor, día, mes y peso) ──
   w.setPadding(12, 14, 12, 14);
   portfolioHeader(w, hdr, true);
-  w.addSpacer(8);
+  w.addSpacer(6);
   const list = assets.length > 8 ? [...assets.slice(0, 7), { more: assets.length - 7 }] : assets;
   const rows = Math.ceil(list.length / 2);
-  const th = Math.max(62, Math.min(84, Math.floor((262 - (rows - 1) * gap) / rows)));
+  const th = Math.max(63, Math.min(84, Math.floor((262 - (rows - 1) * gap) / rows)));
   tileRows(w, list, 2, (full - gap) / 2, th, gap, "full", ctx);
   return w;
 }
