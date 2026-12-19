@@ -11,7 +11,7 @@ const BASE_URL = "https://finexabackendd-production.up.railway.app";
 const OPEN_URL = "https://finexa-frontend.vercel.app"; // lo que abre el widget al tocarlo
 const TOKEN_KEY = "finexa_widget_token";
 const CACHE_FILE = "finexa-mes-cache.json";
-const REFRESH_MINUTES = 30;
+const REFRESH_MINUTES = 60;
 
 // ── Paleta (la de la app, sobre el azul de marca) ───────────────────────────
 const white = (a = 1) => new Color("#FFFFFF", a);
@@ -54,9 +54,15 @@ const monthName = (ym) => {
   const s = new Date(ym + "-01T12:00:00").toLocaleDateString("es-ES", { month: "long" });
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
+// Hora absoluta de la última carga: un widget de iOS es una imagen congelada, y un texto
+// relativo ("ahora") se queda fijo aunque la imagen tenga horas. Con la hora se ve si está al día.
 const ageText = (iso) => {
-  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  return min < 2 ? "ahora" : min < 90 ? `hace ${min} min` : `hace ${Math.round(min / 60)} h`;
+  const t = new Date(iso);
+  const hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  const n = new Date();
+  if (t.toDateString() === n.toDateString()) return `act. ${hm}`;
+  const mon = t.toLocaleDateString("es-ES", { month: "short" }).replace(".", "");
+  return `act. ${t.getDate()} ${mon} ${hm}`;
 };
 // "Hoy" si la última valoración es de hoy; si no, "Ayer" (los fondos publican su precio a la mañana siguiente).
 const dayLabel = (dateStr) => {
