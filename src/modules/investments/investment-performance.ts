@@ -10,6 +10,8 @@ export type PerformanceAsset = {
   id: number;
   createdAt: Date;
   initialInvested: number;
+  /** Lo aportado previamente lo puso un tercero (p. ej. la empresa). */
+  initialIsExternal?: boolean;
 };
 
 export type PerformanceOperation = {
@@ -19,6 +21,8 @@ export type PerformanceOperation = {
   date: Date;
   amount: number;
   fee?: number | null;
+  /** Aportación de un tercero (p. ej. la empresa): cuenta como capital aportado, pero no sale de una cuenta del usuario. */
+  isExternal?: boolean;
 };
 
 export type PerformanceValuation = {
@@ -33,6 +37,8 @@ export type PortfolioPerformancePoint = {
   equity: number;
   totalCurrentValue: number;
   externalFlow: number;
+  /** Parte de externalFlow que puso un tercero (aportaciones externas). */
+  thirdPartyFlow: number;
   netContributions: number;
   result: number;
   dailyReturn: number | null;
@@ -94,7 +100,7 @@ export function toUtcDayKey(date: Date): string {
 }
 
 type TimelineEvent =
-  | { kind: 'initial'; assetId: number; date: Date; id: number; amount: number }
+  | { kind: 'initial'; assetId: number; date: Date; id: number; amount: number; thirdParty: boolean }
   | { kind: 'operation'; assetId: number; date: Date; id: number; operation: PerformanceOperation }
   | { kind: 'valuation'; assetId: number; date: Date; id: number; value: number };
 
@@ -139,6 +145,7 @@ export function buildPortfolioPerformanceSeries(input: {
         date: initialDate,
         id: -asset.id,
         amount: initial,
+        thirdParty: !!asset.initialIsExternal,
       });
     }
   });
@@ -202,17 +209,21 @@ export function buildPortfolioPerformanceSeries(input: {
   for (let cursor = firstDay; cursor <= lastDay; cursor = addUtcDays(cursor, 1)) {
     const date = toUtcDayKey(cursor);
     let externalFlow = 0;
+    let thirdPartyFlow = 0;
 
     for (const event of eventsByDay.get(date) ?? []) {
       if (event.kind === 'initial') {
         assetValues.set(event.assetId, (assetValues.get(event.assetId) ?? 0) + event.amount);
         externalFlow += event.amount;
+        if (event.thirdParty) thirdPartyFlow += event.amount;
       } else if (event.kind === 'operation') {
         assetValues.set(
           event.assetId,
           (assetValues.get(event.assetId) ?? 0) + bookValueDeltaForOperation(event.operation),
         );
-        externalFlow += externalFlowForOperation(event.operation);
+        const flow = externalFlowForOperation(event.operation);
+        externalFlow += flow;
+        if (event.operation.isExternal) thirdPartyFlow += flow;
       } else {
         // Orden date + id: si hay varias valoraciones el mismo día gana la
         // última cronológicamente y, a igualdad de timestamp, la de mayor id.
@@ -239,6 +250,7 @@ export function buildPortfolioPerformanceSeries(input: {
       equity,
       totalCurrentValue: equity,
       externalFlow,
+      thirdPartyFlow,
       netContributions,
       result: equity - netContributions,
       dailyReturn,
@@ -264,6 +276,8 @@ export function calculatePeriodPerformance(
   const endValue = last?.equity ?? startValue;
   const costBasisAtStart = before?.netContributions ?? 0;
   const cashflowNet = periodPoints.reduce((sum, point) => sum + point.externalFlow, 0);
+  // Aportaciones externas del periodo: ya están dentro de cashflowNet, pero suben el patrimonio sin salir de una cuenta.
+  const externalContributions = periodPoints.reduce((sum, point) => sum + point.thirdPartyFlow, 0);
   const profit = endValue - startValue - cashflowNet;
 
   // Mismo criterio que la rentabilidad total de la cartera (PnL / dinero neto
@@ -278,6 +292,7 @@ export function calculatePeriodPerformance(
     endValue,
     costBasisAtStart,
     cashflowNet,
+    externalContributions,
     profit,
     returnPct,
   };

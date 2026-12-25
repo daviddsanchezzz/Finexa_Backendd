@@ -223,7 +223,7 @@ private async adjustAssetQuantityTx(
   private async getPortfolioPerformanceData(userId: number, asOf: Date) {
     const assets = await this.prisma.investmentAsset.findMany({
       where: { userId, active: true, archived: false },
-      select: { id: true, createdAt: true, initialInvested: true, currency: true },
+      select: { id: true, createdAt: true, initialInvested: true, initialIsExternal: true, currency: true },
     });
     const assetIds = assets.map((asset) => asset.id);
 
@@ -237,7 +237,7 @@ private async adjustAssetQuantityTx(
     const [operations, valuations] = await Promise.all([
       this.prisma.investmentOperation.findMany({
         where: { userId, active: true, assetId: { in: assetIds }, date: { lte: asOf } },
-        select: { id: true, assetId: true, type: true, date: true, amount: true, fee: true },
+        select: { id: true, assetId: true, type: true, date: true, amount: true, fee: true, isExternal: true },
         orderBy: [{ date: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.investmentValuationSnapshot.findMany({
@@ -251,6 +251,7 @@ private async adjustAssetQuantityTx(
         id: asset.id,
         createdAt: asset.createdAt,
         initialInvested: Number(asset.initialInvested || 0),
+        initialIsExternal: asset.initialIsExternal,
       }));
     const normalizedOperations = operations.map((operation) => ({
         ...operation,
@@ -357,6 +358,7 @@ private async adjustAssetQuantityTx(
           provider: dto.provider?.trim() || null,
           metadataUrl: dto.metadataUrl?.trim() || null,
           initialInvested,
+          initialIsExternal: dto.initialIsExternal === true,
           active: true,
         },
       });
@@ -460,6 +462,8 @@ private async adjustAssetQuantityTx(
     if (dto.initialInvested !== undefined) {
       data.initialInvested = this.parseNonNegative(dto.initialInvested, 'initialInvested');
     }
+
+    if (dto.initialIsExternal !== undefined && dto.initialIsExternal !== null) data.initialIsExternal = dto.initialIsExternal === true;
 
     if ('provider' in (dto as any)) {
       const raw = (dto as any).provider;
@@ -905,15 +909,17 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     a: {
       id: number; name: string; abbreviation?: string | null; identificator?: string | null; description?: string | null;
       type: any; riskType?: any; currency: string; quantity?: any; initialInvested?: any;
+      initialIsExternal?: boolean;
     },
-    aAgg: { cashIn: number; cashOut: number },
+    aAgg: { cashIn: number; cashOut: number; externalIn: number },
     currentValue: number,
     lastValuationDate: Date | null,
     periods: ReturnType<typeof calculateAssetPeriodReturns> extends Map<number, infer V> ? V | undefined : never,
   ) {
     const initial = Number(a.initialInvested ?? 0);
 
-    const totalContributed = initial + aAgg.cashIn; // true cash contributed
+    const totalContributed = initial + aAgg.cashIn; // capital aportado (propio + de terceros)
+    const externalContributed = (a.initialIsExternal ? initial : 0) + aAgg.externalIn; // parte que puso un tercero
     const totalWithdrawn = aAgg.cashOut;            // true cash withdrawn
     const netContributed = totalContributed - totalWithdrawn;
     const pnl = currentValue - netContributed; // PnL vs true net cash contributed
@@ -930,6 +936,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
       quantity: Number(a.quantity ?? 0),
 
       totalContributed,
+      externalContributed,
       totalWithdrawn,
       netContributed,
 
@@ -959,7 +966,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
       where: { id: assetId, userId },
       select: {
         id: true, name: true, abbreviation: true, identificator: true, description: true, type: true,
-        riskType: true, currency: true, quantity: true, initialInvested: true, createdAt: true,
+        riskType: true, currency: true, quantity: true, initialInvested: true, initialIsExternal: true, createdAt: true,
       },
     });
     if (!asset) throw new NotFoundException('Investment asset not found');
@@ -968,7 +975,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     const [operations, valuations] = await Promise.all([
       this.prisma.investmentOperation.findMany({
         where: { userId, assetId, active: true, date: { lte: asOf } },
-        select: { id: true, assetId: true, type: true, date: true, amount: true, fee: true },
+        select: { id: true, assetId: true, type: true, date: true, amount: true, fee: true, isExternal: true },
         orderBy: [{ date: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.investmentValuationSnapshot.findMany({
@@ -979,17 +986,20 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     ]);
 
     const inputs = {
-      assets: [{ id: asset.id, createdAt: asset.createdAt, initialInvested: Number(asset.initialInvested || 0) }],
+      assets: [{ id: asset.id, createdAt: asset.createdAt, initialInvested: Number(asset.initialInvested || 0), initialIsExternal: asset.initialIsExternal }],
       operations: operations.map((o) => ({ ...o, type: String(o.type), amount: Number(o.amount || 0), fee: Number(o.fee || 0) })),
       valuations: valuations.map((v) => ({ ...v, value: Number(v.value || 0) })),
     };
     const performance = buildPortfolioPerformanceSeries({ ...inputs, asOf });
     const periods = calculateAssetPeriodReturns({ ...inputs, asOf }).get(asset.id);
 
-    const agg = { cashIn: 0, cashOut: 0 };
+    const agg = { cashIn: 0, cashOut: 0, externalIn: 0 };
     for (const o of inputs.operations) {
       const flow = externalFlowForOperation(o);
-      if (flow > 0) agg.cashIn += flow;
+      if (flow > 0) {
+        agg.cashIn += flow;
+        if (o.isExternal) agg.externalIn += flow;
+      }
       else if (flow < 0) agg.cashOut += Math.abs(flow);
     }
     const lastValuation = valuations.reduce<Date | null>((best, v) => (!best || v.date > best ? v.date : best), null);
@@ -1013,6 +1023,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
         currency: true,
         quantity: true,
         initialInvested: true,
+        initialIsExternal: true,
       },
     });
 
@@ -1023,6 +1034,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
         totalCurrentValue: 0,
         totalPnL: 0,
         totalContributed: 0,
+        totalExternalContributed: 0,
         totalWithdrawn: 0,
         totalNetContributed: 0,
         returnPct: 0,
@@ -1034,7 +1046,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     const [ops, latestDates, performance] = await Promise.all([
       this.prisma.investmentOperation.findMany({
         where: { userId, active: true, assetId: { in: assetIds }, date: { lte: asOf } },
-        select: { id: true, assetId: true, type: true, amount: true, fee: true, date: true },
+        select: { id: true, assetId: true, type: true, amount: true, fee: true, date: true, isExternal: true },
       }),
       this.prisma.investmentValuationSnapshot.groupBy({
         by: ['assetId'],
@@ -1046,7 +1058,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
 
     const agg = new Map<
       number,
-      { cashIn: number; cashOut: number }
+      { cashIn: number; cashOut: number; externalIn: number }
     >();
 
     for (const o of ops) {
@@ -1056,8 +1068,11 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
         amount: Number(o.amount || 0),
         fee: Number(o.fee || 0),
       });
-      const prev = agg.get(o.assetId) ?? { cashIn: 0, cashOut: 0 };
-      if (flow > 0) prev.cashIn += flow;
+      const prev = agg.get(o.assetId) ?? { cashIn: 0, cashOut: 0, externalIn: 0 };
+      if (flow > 0) {
+        prev.cashIn += flow;
+        if (o.isExternal) prev.externalIn += flow;
+      }
       else if (flow < 0) prev.cashOut += Math.abs(flow);
       agg.set(o.assetId, prev);
     }
@@ -1086,7 +1101,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     const perAssetNative = assets.map((a) =>
       this.buildSummaryRow(
         a,
-        agg.get(a.id) ?? { cashIn: 0, cashOut: 0 },
+        agg.get(a.id) ?? { cashIn: 0, cashOut: 0, externalIn: 0 },
         performance.assetValues.get(a.id) ?? 0,
         snapshotMap.get(a.id)?.date ?? null,
         periodReturns.get(a.id),
@@ -1109,6 +1124,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     // totalCurrentValue, que sale de esa misma función, todavía no consolida
     // por moneda).
     const totalContributed = await sumInBaseCurrency(perAsset.map((x) => ({ value: x.totalContributed, currency: x.currency })), baseCurrency, this.currency);
+    const totalExternalContributed = await sumInBaseCurrency(perAsset.map((x) => ({ value: x.externalContributed, currency: x.currency })), baseCurrency, this.currency);
     const totalWithdrawn = await sumInBaseCurrency(perAsset.map((x) => ({ value: x.totalWithdrawn, currency: x.currency })), baseCurrency, this.currency);
     const totalNetContributed = totalContributed - totalWithdrawn;
 
@@ -1121,6 +1137,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
       totalCurrentValue,
       totalPnL,
       totalContributed,
+      totalExternalContributed,
       totalWithdrawn,
       totalNetContributed,
       returnPct: totalNetContributed > 1e-9 ? totalPnL / totalNetContributed : null,
@@ -1135,7 +1152,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
   async getAssetSeries(userId: number, assetId: number) {
     const asset = await this.prisma.investmentAsset.findFirst({
       where: { id: assetId, userId },
-      select: { id: true, createdAt: true, initialInvested: true, currency: true },
+      select: { id: true, createdAt: true, initialInvested: true, initialIsExternal: true, currency: true },
     });
     if (!asset) throw new NotFoundException('Investment asset not found');
 
@@ -1143,7 +1160,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     const [operations, valuations] = await Promise.all([
       this.prisma.investmentOperation.findMany({
         where: { userId, assetId, active: true, date: { lte: asOf } },
-        select: { id: true, assetId: true, type: true, date: true, amount: true, fee: true },
+        select: { id: true, assetId: true, type: true, date: true, amount: true, fee: true, isExternal: true },
         orderBy: [{ date: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.investmentValuationSnapshot.findMany({
@@ -1170,6 +1187,7 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
         id: asset.id,
         createdAt: asset.createdAt,
         initialInvested: Number(asset.initialInvested || 0),
+        initialIsExternal: asset.initialIsExternal,
       }],
       operations: normalizedOperations,
       valuations: valuations.map((valuation) => ({
@@ -1424,6 +1442,10 @@ async buyAsset(userId: number, assetId: number, dto: any) {
   const date = this.parseDate(dto.date);
   const quantity = this.parseQuantity(dto.quantity)
 
+  if (dto.isExternal === true) {
+    return this.createExternalContribution(userId, assetId, { amount, fee, date, quantity });
+  }
+
   const fromWalletId = this.requireInt(dto.fromWalletId, 'fromWalletId');
   await this.assertWalletKind(userId, fromWalletId, 'cash');
 
@@ -1481,6 +1503,28 @@ async buyAsset(userId: number, assetId: number, dto: any) {
   return result;
 }
 
+
+/**
+ * Aportación externa: el dinero lo pone un tercero (p. ej. la empresa del usuario).
+ * Es una compra a todos los efectos de rentabilidad y participaciones, pero sin Transaction ni cuenta de origen:
+ * no toca el efectivo ni cuenta como gasto o ahorro.
+ */
+private async createExternalContribution(
+  userId: number,
+  assetId: number,
+  data: { amount: number; fee: number; date: Date; quantity: Prisma.Decimal | null },
+) {
+  const operation = await this.prisma.$transaction(async (tx) => {
+    const op = await tx.investmentOperation.create({
+      data: { userId, assetId, type: 'buy', ...data, isExternal: true, active: true },
+    });
+    if (data.quantity) await this.adjustAssetQuantityTx(tx, userId, assetId, data.quantity);
+    return op;
+  });
+
+  await this.recalcInvestmentWalletBalance(userId);
+  return { transaction: null, operation };
+}
 
 /**
  * SELL: investment -> cash (venta de un asset)
@@ -1780,14 +1824,21 @@ async deleteSwap(userId: number, swapGroupId: string) {
       throw new BadRequestException('Use PATCH /investments/swaps/:swapGroupId for swap operations');
     }
 
-    // 2) Delete the old operation (reverses wallet effects)
-    await this.deleteOperation(userId, operationId);
-
-    // 3) Re-use the same wallet the original op used, unless overridden in dto
+    // 2) Re-use the same wallet the original op used, unless overridden in dto
     const isBuy = type === 'buy' || type === 'transfer_in';
+    const isExternal = isBuy && (dto.isExternal ?? op.isExternal) === true;
     const originalWalletId = isBuy
       ? op.transaction?.fromWalletId
       : op.transaction?.toWalletId;
+
+    // Antes de borrar nada: una aportación externa que pasa a ser propia necesita una cuenta de origen válida.
+    if (isBuy && !isExternal) {
+      const walletId = this.requireInt(dto.fromWalletId ?? originalWalletId, 'fromWalletId');
+      await this.assertWalletKind(userId, walletId, 'cash');
+    }
+
+    // 3) Delete the old operation (reverses wallet effects)
+    await this.deleteOperation(userId, operationId);
 
     const mergedDto = {
       amount:      dto.amount      ?? op.amount,
@@ -1796,7 +1847,9 @@ async deleteSwap(userId: number, swapGroupId: string) {
       date:        dto.date        ?? op.date.toISOString(),
       description: dto.description ?? undefined,
       ...(isBuy
-        ? { fromWalletId: dto.fromWalletId ?? originalWalletId }
+        ? isExternal
+          ? { isExternal: true }
+          : { fromWalletId: dto.fromWalletId ?? originalWalletId }
         : { toWalletId:   dto.toWalletId   ?? originalWalletId }),
     };
 
@@ -1873,6 +1926,7 @@ async deleteSwap(userId: number, swapGroupId: string) {
         fee: true,
         transactionId: true,
         swapGroupId: true,
+        isExternal: true,
         createdAt: true,
         updatedAt: true,
         active: true,
@@ -1961,10 +2015,10 @@ private async computeSnapshotValues(userId: number, monthStart: Date, periodEnd:
 private async buildMonthlySnapshotPayload(userId: number, monthStartInput: Date, isAuto: boolean) {
   const monthStart = this.normalizeToMonthStartUTC(monthStartInput);
   const periodEnd = this.addMonthsUTC(monthStart, 1);
-  // costBasisAtStart no es una columna de PortfolioSnapshot: es un dato
-  // derivado que listMonthlySnapshots recalcula en cada lectura a partir de
-  // la serie de rendimiento, así que no se persiste.
-  const { costBasisAtStart, ...values } = await this.computeSnapshotValues(userId, monthStart, periodEnd);
+  // costBasisAtStart y externalContributions no son columnas de PortfolioSnapshot: son datos
+  // derivados que listMonthlySnapshots recalcula en cada lectura a partir de
+  // la serie de rendimiento, así que no se persisten.
+  const { costBasisAtStart, externalContributions, ...values } = await this.computeSnapshotValues(userId, monthStart, periodEnd);
 
   return {
     userId,
@@ -1979,15 +2033,16 @@ private async buildMonthlySnapshotPayload(userId: number, monthStartInput: Date,
 // que el mes cierre. Cuando el mes cierre de verdad, el cron la sustituye
 // por el snapshot final — este método nunca escribe en PortfolioSnapshot.
 /**
- * Resultado de mercado (ganancia o pérdida, sin contar aportaciones ni retiradas) desde `from`
- * (00:00 UTC) hasta ahora. Es el mismo cálculo que "Resultado de inversiones" del mes en curso.
- * Lo usa el cierre de mes para saber cuánto han cambiado las carteras por valoraciones posteriores al fin de mes.
+ * Cuánto ha cambiado el valor de las inversiones desde `from` (00:00 UTC) hasta ahora SIN mover dinero de las cuentas:
+ * resultado de mercado + aportaciones externas (p. ej. de la empresa). Las compras y ventas normales no cuentan: lo que
+ * entra en la inversión sale de una cuenta. Lo usa el cierre de mes para volver del saldo de ahora al de fin de mes.
  */
-async getProfitSince(userId: number, from: Date): Promise<number> {
+async getNonCashChangeSince(userId: number, from: Date): Promise<number> {
   const now = new Date();
   const { points } = await this.getPortfolioPerformanceData(userId, now);
   const metricsEnd = addPerformanceUtcDays(startOfPerformanceUtcDay(now), 1);
-  return calculatePeriodPerformance(points, from, metricsEnd).profit;
+  const metrics = calculatePeriodPerformance(points, from, metricsEnd);
+  return metrics.profit + metrics.externalContributions;
 }
 
 async getCurrentMonthReturn(userId: number) {

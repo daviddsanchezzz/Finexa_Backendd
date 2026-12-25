@@ -45,8 +45,8 @@ describe('MonthDataService.calculateFinalBalance', () => {
       wallet: { aggregate: jest.fn().mockResolvedValue({ _sum: { balance } }) },
       transaction: { aggregate },
     };
-    const getProfitSince = jest.fn().mockResolvedValue(market);
-    return { service: new MonthDataService(prisma, { getProfitSince } as any), aggregate, getProfitSince };
+    const getNonCashChangeSince = jest.fn().mockResolvedValue(market);
+    return { service: new MonthDataService(prisma, { getNonCashChangeSince } as any), aggregate, getNonCashChangeSince };
   };
 
   it('descuenta lo apuntado a partir del fin de mes (nómina de la 01:00 del día 1)', async () => {
@@ -59,18 +59,18 @@ describe('MonthDataService.calculateFinalBalance', () => {
   });
 
   it('descuenta también el resultado de mercado posterior al fin de mes (valoraciones que llegan tarde)', async () => {
-    const { service, getProfitSince } = build(30651.33, 1685.11, 849.76 - 0, 167.99);
+    const { service, getNonCashChangeSince } = build(30651.33, 1685.11, 849.76 - 0, 167.99);
     const { end } = monthRangeLocal(new Date(Date.UTC(2026, 10, 1))); // noviembre 2026: end = 30 nov 23:00 UTC
 
     // 30.651,33 - (1.685,11 - 849,76) - 167,99 = 29.648,...
     expect(await service.calculateFinalBalance(1, end)).toBeCloseTo(30651.33 - 835.35 - 167.99, 2);
     // El resultado se mide desde el 1 de diciembre 00:00 UTC (mismo corte que el snapshot mensual).
-    expect(getProfitSince).toHaveBeenCalledWith(1, new Date(Date.UTC(2026, 11, 1)));
+    expect(getNonCashChangeSince).toHaveBeenCalledWith(1, new Date(Date.UTC(2026, 11, 1)));
   });
 
   it('si no se puede calcular el resultado de inversiones, cierra como antes (sin romper el cierre)', async () => {
-    const { service, getProfitSince } = build(1000, 0, 0);
-    getProfitSince.mockRejectedValue(new Error('sin datos'));
+    const { service, getNonCashChangeSince } = build(1000, 0, 0);
+    getNonCashChangeSince.mockRejectedValue(new Error('sin datos'));
     expect(await service.calculateFinalBalance(1, new Date('2026-11-30T23:00:00.000Z'))).toBe(1000);
   });
 
@@ -123,8 +123,8 @@ describe('MonthDataService.upsert / refreshAutoCloseWithCron', () => {
       wallet: { aggregate: jest.fn().mockResolvedValue({ _sum: { balance: 1000 } }) },
       transaction: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }) },
     };
-    const getProfitSince = jest.fn().mockResolvedValue(0);
-    return { service: new MonthDataService(prisma, { getProfitSince } as any), prisma };
+    const getNonCashChangeSince = jest.fn().mockResolvedValue(0);
+    return { service: new MonthDataService(prisma, { getNonCashChangeSince } as any), prisma };
   };
 
   it('repasa un cierre automático y lo deja marcado como automático', async () => {

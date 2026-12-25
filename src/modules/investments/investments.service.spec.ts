@@ -269,3 +269,70 @@ describe('traspaso (swap) y participaciones', () => {
     expect(byAsset[2]).toHaveProperty('decrement');
   });
 });
+
+describe('aportaciones externas (p. ej. de la empresa)', () => {
+  const build = (existing?: any) => {
+    const created: any[] = [];
+    const tx: any = {
+      investmentOperation: {
+        create: jest.fn(async ({ data }: any) => { created.push(data); return { id: 1, ...data }; }),
+        update: jest.fn(async () => ({})),
+      },
+      investmentAsset: { updateMany: jest.fn(async () => ({ count: 1 })) },
+      transaction: { create: jest.fn(async ({ data }: any) => ({ id: 9, ...data })), update: jest.fn() },
+      wallet: { update: jest.fn(), updateMany: jest.fn(async () => ({ count: 1 })) },
+    };
+    const prisma: any = {
+      investmentAsset: { findFirst: jest.fn(async ({ where }: any) => ({ id: where.id })) },
+      investmentOperation: { findFirst: jest.fn(async () => existing ?? null) },
+      wallet: { findFirst: jest.fn(async () => null) },
+      $transaction: jest.fn(async (fn: any) => fn(tx)),
+    };
+    const service = new InvestmentsService(prisma, {} as any);
+    jest.spyOn(service, 'recalcInvestmentWalletBalance').mockResolvedValue(undefined);
+    return { service, tx, created };
+  };
+  const externalOp = { id: 5, assetId: 3, type: 'buy', amount: 1000, fee: 0, quantity: null, date: new Date('2026-01-10T00:00:00Z'), isExternal: true, transaction: null };
+
+  it('se guarda sin cuenta de origen: ni transacción ni cambio de efectivo, pero suma participaciones', async () => {
+    const { service, tx, created } = build();
+    await service.buyAsset(7, 3, { amount: 1000, quantity: 2, isExternal: true });
+    expect(created[0]).toMatchObject({ type: 'buy', amount: 1000, isExternal: true, assetId: 3 });
+    expect(created[0].transactionId).toBeUndefined();
+    expect(tx.transaction.create).not.toHaveBeenCalled();
+    expect(tx.wallet.update).not.toHaveBeenCalled();
+    expect(tx.wallet.updateMany).not.toHaveBeenCalled();
+    expect(tx.investmentAsset.updateMany.mock.calls[0][0].data.quantity).toHaveProperty('increment');
+  });
+
+  it('una compra normal sigue exigiendo cuenta de origen', async () => {
+    await expect(build().service.buyAsset(7, 3, { amount: 1000 })).rejects.toThrow('fromWalletId');
+  });
+
+  it('al editarla sigue siendo externa aunque no se indique', async () => {
+    const { service, created } = build(externalOp);
+    await service.updateOperation(7, 5, { amount: 1200 });
+    expect(created[0]).toMatchObject({ amount: 1200, isExternal: true });
+  });
+
+  it('pasarla a propia sin cuenta válida falla SIN borrar la original', async () => {
+    const { service, tx } = build(externalOp);
+    await expect(service.updateOperation(7, 5, { isExternal: false })).rejects.toThrow();
+    await expect(service.updateOperation(7, 5, { isExternal: false, fromWalletId: 99 })).rejects.toThrow();
+    expect(tx.investmentOperation.update).not.toHaveBeenCalled();
+  });
+
+  it('el resumen da rentabilidad sobre lo aportado por la empresa y lo desglosa', async () => {
+    const prisma: any = {
+      investmentAsset: { findFirst: jest.fn(async () => ({ id: 3, name: 'Plan empresa', type: 'fund', currency: 'EUR', quantity: 0, initialInvested: 2000, initialIsExternal: true, createdAt: new Date('2025-01-01T00:00:00Z') })) },
+      investmentOperation: { findMany: jest.fn(async () => [
+        { id: 1, assetId: 3, type: 'buy', date: new Date('2026-01-10T00:00:00Z'), amount: 1000, fee: 0, isExternal: true },
+        { id: 2, assetId: 3, type: 'buy', date: new Date('2026-01-11T00:00:00Z'), amount: 500, fee: 0, isExternal: false },
+      ]) },
+      investmentValuationSnapshot: { findMany: jest.fn(async () => [{ id: 1, assetId: 3, date: new Date('2026-02-01T00:00:00Z'), value: 3850 }]) },
+    };
+    const r = await new InvestmentsService(prisma, {} as any).getAssetSummary(7, 3);
+    expect(r).toMatchObject({ totalContributed: 3500, externalContributed: 3000, invested: 3500, pnl: 350 });
+    expect(r.returnPct).toBeCloseTo(0.1);
+  });
+});
