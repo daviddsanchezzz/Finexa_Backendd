@@ -20,9 +20,9 @@ export class McpService {
     private readonly bookingExtract: BookingExtractService,
   ) {}
 
-  /** Usuario en cuyo nombre actúa el MCP: el de FINEXA_MCP_USER_EMAIL. */
-  async resolveUserId(): Promise<number | null> {
-    const email = (process.env.FINEXA_MCP_USER_EMAIL ?? '').trim().toLowerCase();
+  /** Usuario en cuyo nombre actúa el MCP: el de FINEXA_MCP_USER_EMAIL (o el que indique la integración que lo usa). */
+  async resolveUserId(userEmail = process.env.FINEXA_MCP_USER_EMAIL ?? ''): Promise<number | null> {
+    const email = userEmail.trim().toLowerCase();
     if (!email) return null;
     const user = await this.prisma.user.findFirst({
       where: { email: { equals: email, mode: 'insensitive' } },
@@ -31,9 +31,9 @@ export class McpService {
     return user?.id ?? null;
   }
 
-  async handle(req: Request, res: Response, body: unknown) {
-    const userId = await this.resolveUserId();
-    if (userId == null) return jsonRpcError(res, 503, -32000, 'MCP sin usuario configurado (FINEXA_MCP_USER_EMAIL).');
+  async handle(req: Request, res: Response, body: unknown, userEmail?: string) {
+    const userId = await this.resolveUserId(userEmail);
+    if (userId == null) return jsonRpcError(res, 503, -32000, userEmail === undefined ? 'MCP sin usuario configurado (FINEXA_MCP_USER_EMAIL).' : 'Integración sin usuario configurado.');
 
     const server = new McpServer({ name: 'finexa-trips', version: '1.0.0' });
     registerTripTools(server, { userId, trips: this.trips, bookingExtract: this.bookingExtract });

@@ -9,10 +9,12 @@ import { MonthDataModule } from '../../monthData/month-data.module';
 import { VidaIntegrationController } from './vida-integration.controller';
 import { VidaIntegrationGuard } from './vida-integration.guard';
 import { VidaIntegrationService } from './vida-integration.service';
+import { VidaTripsController } from './vida-trips.controller';
+import { McpModule } from '../mcp/mcp.module';
 
 @Module({
-  imports: [PrismaModule, DashboardModule, InvestmentsModule, BudgetsModule, GoalsModule, DebtsModule, MonthDataModule],
-  controllers: [VidaIntegrationController],
+  imports: [PrismaModule, DashboardModule, InvestmentsModule, BudgetsModule, GoalsModule, DebtsModule, MonthDataModule, McpModule],
+  controllers: [VidaIntegrationController, VidaTripsController],
   providers: [VidaIntegrationService, VidaIntegrationGuard],
   exports: [VidaIntegrationService],
 })

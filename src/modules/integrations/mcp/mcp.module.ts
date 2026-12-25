@@ -10,5 +10,6 @@ import { McpService } from './mcp.service';
   imports: [PrismaModule, TripsModule],
   controllers: [McpController, OauthController],
   providers: [McpService, McpGuard],
+  exports: [McpService],
 })
 export class McpModule {}
