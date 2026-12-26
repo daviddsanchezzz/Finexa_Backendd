@@ -7,5 +7,6 @@ import { WorldController } from "./world.controller";
   imports: [PrismaModule],
   controllers: [WorldController],
   providers: [WorldService],
+  exports: [WorldService],
 })
 export class WorldModule {}

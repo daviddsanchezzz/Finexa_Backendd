@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { TripsService } from '../../trips/trips.service';
+import { WorldService } from '../../world/world.service';
 import { BookingExtractService } from '../../trips/ai-extract/booking-extract.service';
 import { McpController } from './mcp.controller';
 import { McpGuard } from './mcp.guard';
@@ -26,6 +27,7 @@ describe('POST /mcp (HTTP)', () => {
         { provide: PrismaService, useValue: { user: { findFirst: jest.fn().mockResolvedValue({ id: 42 }) } } },
         { provide: TripsService, useValue: { getTrips } },
         { provide: BookingExtractService, useValue: {} },
+        { provide: WorldService, useValue: {} },
       ],
     }).compile();
     app = mod.createNestApplication();
