@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { sign } from 'node:crypto';
+import { isIP } from 'node:net';
 import { BankConfig } from './bank.config';
 
 const API = 'https://api.enablebanking.com';
@@ -16,6 +17,15 @@ const ALLOWED: [string, RegExp][] = [
   ['GET', /^\/accounts\/[\w-]+\/balances$/],
   ['GET', /^\/accounts\/[\w-]+\/transactions\?[\w=&%.+-]*$/],
 ];
+
+/** Quien está mirando la pantalla ahora mismo. Solo se manda si la lectura la has pedido tú: así el banco no la cuenta en su tope diario. */
+export interface Visitor { ip: string; agent: string }
+/** Una IP de verdad y un navegador en texto normal, o nada: a medias, el banco lo rechaza. */
+export function visitorFrom(ip: unknown, agent: unknown): Visitor | undefined {
+  const address = String(ip ?? '').split(',')[0].trim().replace(/^::ffff:(?=\d+\.)/, '');
+  const browser = String(agent ?? '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 300);
+  return isIP(address) && browser ? { ip: address, agent: browser } : undefined;
+}
 
 export class BankApiError extends Error {
   constructor(readonly code: string, readonly status: number) {
@@ -61,13 +71,13 @@ export class EnableBankingClient {
     return `${head}.${sign('RSA-SHA256', Buffer.from(head), config.privateKey).toString('base64url')}`;
   }
 
-  async call<T>(config: BankConfig, method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  async call<T>(config: BankConfig, method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, visitor?: Visitor): Promise<T> {
     if (!ALLOWED.some(([m, route]) => m === method && route.test(path))) throw new BankApiError('FORBIDDEN_OPERATION', 0);
     let response: Response;
     try {
       response = await fetch(API + path, {
         method,
-        headers: { Authorization: `Bearer ${this.token(config)}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Authorization: `Bearer ${this.token(config)}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(visitor ? { 'Psu-Ip-Address': visitor.ip, 'Psu-User-Agent': visitor.agent } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         redirect: 'error',
         signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -105,16 +115,16 @@ export class EnableBankingClient {
 
   close(config: BankConfig, sessionId: string) { return this.call<unknown>(config, 'DELETE', `/sessions/${sessionId}`); }
 
-  async balances(config: BankConfig, uid: string) {
-    return (await this.call<{ balances: EbBalance[] }>(config, 'GET', `/accounts/${uid}/balances`)).balances ?? [];
+  async balances(config: BankConfig, uid: string, visitor?: Visitor) {
+    return (await this.call<{ balances: EbBalance[] }>(config, 'GET', `/accounts/${uid}/balances`, undefined, visitor)).balances ?? [];
   }
 
-  async transactions(config: BankConfig, uid: string, from: string): Promise<EbTransaction[]> {
+  async transactions(config: BankConfig, uid: string, from: string, visitor?: Visitor): Promise<EbTransaction[]> {
     const all: EbTransaction[] = [];
     let next: string | null = null;
     for (let page = 0; page < MAX_PAGES; page++) {
       const query = new URLSearchParams({ date_from: from, ...(next ? { continuation_key: next } : {}) });
-      const r = await this.call<{ transactions: EbTransaction[]; continuation_key?: string | null }>(config, 'GET', `/accounts/${uid}/transactions?${query}`);
+      const r = await this.call<{ transactions: EbTransaction[]; continuation_key?: string | null }>(config, 'GET', `/accounts/${uid}/transactions?${query}`, undefined, visitor);
       all.push(...(r.transactions ?? []));
       if (!r.continuation_key) return all;
       next = r.continuation_key;

@@ -16,3 +16,8 @@ export class BankProposalsDto {
   @IsIn(['dismissed', 'pending']) status: 'dismissed' | 'pending';
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1000) @IsInt({ each: true }) ids: number[];
 }
+
+export class BankVisitorDto {
+  @IsOptional() @IsString() @MaxLength(100) ip?: string;
+  @IsOptional() @IsString() @MaxLength(600) agent?: string;
+}

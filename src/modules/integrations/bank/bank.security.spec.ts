@@ -2,7 +2,7 @@ import { createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readBankConfig, seal, unseal } from './bank.config';
-import { EnableBankingClient } from './enable-banking.client';
+import { EnableBankingClient, visitorFrom } from './enable-banking.client';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const env: any = { ENABLE_BANKING_APP_ID: 'app', ENABLE_BANKING_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }), BANK_DATA_KEY: randomBytes(32).toString('base64'), BANK_REDIRECT_URL: 'https://x.test/cb', BANK_USER_EMAILS: 'Yo@x.test' };
@@ -48,6 +48,19 @@ describe('seguridad de los bancos', () => {
       await expect(client.call(readBankConfig(env)!, m, p)).rejects.toMatchObject({ code: 'FORBIDDEN_OPERATION' });
     }
     expect(net).not.toHaveBeenCalled();
+  });
+  it('dice al banco que estás delante solo si lo has pedido tú', async () => {
+    const sent: any[] = [];
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (_: any, o: any) => { sent.push(o.headers); return new Response(JSON.stringify({ balances: [], transactions: [] })); });
+    const client = new EnableBankingClient();
+    const config = readBankConfig(env)!;
+    await client.balances(config, 'a');
+    await client.transactions(config, 'a', '2026-01-01', visitorFrom('203.0.113.7, 10.0.0.1', 'Navegador'));
+    expect(sent[0]).not.toHaveProperty('Psu-Ip-Address');
+    expect(sent[1]).toMatchObject({ 'Psu-Ip-Address': '203.0.113.7', 'Psu-User-Agent': 'Navegador' });
+    expect(visitorFrom('::ffff:203.0.113.7', 'x')!.ip).toBe('203.0.113.7');
+    for (const [ip, agent] of [['', 'x'], ['no', 'x'], ['203.0.113.7', ''], [undefined, undefined]]) expect(visitorFrom(ip, agent)).toBeUndefined();
+    expect(visitorFrom('203.0.113.7', 'a\r\nX: 1')!.agent).toBe('aX: 1');
   });
   it('el módulo no escribe en ninguna tabla de Finexa', () => {
     const code = readdirSync(__dirname).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts')).map((f) => readFileSync(join(__dirname, f), 'utf8')).join('\n');

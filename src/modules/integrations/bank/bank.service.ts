@@ -4,7 +4,7 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { BankConfig, readBankConfig, seal, unseal } from './bank.config';
 import { hasTime, likelyOwn, localDay, matchOwn, matchSums, MATCH_DAYS, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
-import { BankApiError, EnableBankingClient } from './enable-banking.client';
+import { BankApiError, EnableBankingClient, Visitor } from './enable-banking.client';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -13,7 +13,8 @@ const FIRST_DAYS = 30; // lo que se lee la primera vez
 const OVERLAP_DAYS = 10; // los bancos contabilizan con retraso
 const REQUEST_MS = 15 * 60_000;
 const WARN_DAYS = 7;
-const MANUAL_GAP = HOUR; // muchos bancos admiten unas 4 lecturas al día
+const MANUAL_GAP = HOUR; // sin saber quién mira cuenta como automática: muchos bancos admiten unas 4 al día
+const PRESENT_GAP = 60_000; // contigo delante no hay ese tope; solo se evita leer dos veces seguidas
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const num = (v: unknown) => (v == null ? null : Math.round(Number(v) * 100) / 100);
@@ -197,11 +198,12 @@ export class BankService {
     return this.status(userId);
   }
 
-  async sync(userId: number, manual = false) {
+  /** `visitor`: lo has pedido tú y estás delante. Sin él cuenta como lectura automática. */
+  async sync(userId: number, manual = false, visitor?: Visitor) {
     const config = await this.open(userId);
     let job = this.running.get(userId);
     if (!job) {
-      job = this.readAll(config, userId, manual).finally(() => this.running.delete(userId));
+      job = this.readAll(config, userId, manual, visitor).finally(() => this.running.delete(userId));
       this.running.set(userId, job);
     }
     await job;
@@ -249,13 +251,21 @@ export class BankService {
     }
   }
 
-  private async readAll(config: BankConfig, userId: number, manual: boolean) {
+  private async readAll(config: BankConfig, userId: number, manual: boolean, visitor?: Visitor) {
     const connections = await this.prisma.bankConnection.findMany({ where: { userId, status: 'active', validUntil: { gt: new Date() } }, include: { accounts: true } });
     for (const c of connections) {
-      if (manual && c.lastTryAt && Date.now() - c.lastTryAt.getTime() < MANUAL_GAP) continue;
+      if (manual && c.lastTryAt && Date.now() - c.lastTryAt.getTime() < (visitor ? PRESENT_GAP : MANUAL_GAP)) continue;
       await this.prisma.bankConnection.update({ where: { id: c.id }, data: { lastTryAt: new Date() } });
       try {
-        for (const a of c.accounts) await this.readAccount(config, a);
+        for (const a of c.accounts) {
+          try {
+            await this.readAccount(config, a, visitor);
+          } catch (error) {
+            // Este banco pide más datos de quien mira de los que tenemos: se lee como las automáticas.
+            if (!visitor || !(error instanceof BankApiError) || error.code !== 'PSU_HEADER_NOT_PROVIDED') throw error;
+            await this.readAccount(config, a);
+          }
+        }
         await this.prisma.bankConnection.update({ where: { id: c.id }, data: { lastSyncAt: new Date(), lastError: null } });
       } catch (error) {
         const code = error instanceof BankApiError ? error.code : 'INTERNAL';
@@ -265,7 +275,7 @@ export class BankService {
     }
   }
 
-  private async readAccount(config: BankConfig, account: { id: number; uid: string; currency: string; readUntil: Date | null }) {
+  private async readAccount(config: BankConfig, account: { id: number; uid: string; currency: string; readUntil: Date | null }, visitor?: Visitor) {
     const started = new Date();
     const uid = unseal(account.uid, config.dataKey);
     const since = account.readUntil ? account.readUntil.getTime() - OVERLAP_DAYS * DAY : started.getTime() - FIRST_DAYS * DAY;
@@ -273,8 +283,8 @@ export class BankService {
     const waiting = await this.prisma.bankMovement.findMany({ where: { accountId: account.id, status: 'pending', date: { gte: new Date(started.getTime() - (FIRST_DAYS + 5) * DAY) } }, select: { id: true, key: true, date: true } });
     const timeless = waiting.filter((m) => !hasTime(m.date));
     const from = new Date(Math.min(since, ...timeless.map((m) => m.date.getTime() - DAY)));
-    const moves = readTransactions(await this.api.transactions(config, uid, ymd(from))).filter((m) => m.currency === account.currency);
-    const balance = pickBalance(await this.api.balances(config, uid), account.currency);
+    const moves = readTransactions(await this.api.transactions(config, uid, ymd(from), visitor)).filter((m) => m.currency === account.currency);
+    const balance = pickBalance(await this.api.balances(config, uid, visitor), account.currency);
     const exact = new Map(moves.filter((m) => m.at).map((m) => [m.key, m.at!]));
     if (moves.length) this.logger.log(`Cuenta ${account.id}: ${moves.length} movimientos leídos, ${exact.size} con hora`);
     await this.prisma.$transaction([

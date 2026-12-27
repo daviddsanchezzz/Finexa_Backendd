@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, Header, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, ParseIntPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Public } from '../../../common/decorators/public.decorator';
 import { User } from '../../../common/decorators/user.decorator';
 import { VidaIntegrationGuard } from '../vida/vida-integration.guard';
 import { VidaIntegrationService } from '../vida/vida-integration.service';
-import { BankConnectDto, BankProposalDto, BankProposalsDto, BankWalletDto } from './bank.dto';
+import { BankConnectDto, BankProposalDto, BankProposalsDto, BankVisitorDto, BankWalletDto } from './bank.dto';
 import { BankService } from './bank.service';
+import { visitorFrom } from './enable-banking.client';
 
 /** Bancos en solo lectura, para la app de Finexa. No hay ninguna ruta que cree movimientos ni que ordene pagos. */
 @Controller('bank')
@@ -20,7 +21,7 @@ export class BankController {
   @Get('list') banks(@User('id') u: number, @Query('country') country?: string) { return this.service.banks(u, country); }
   @Get('proposals') proposals(@User('id') u: number) { return this.service.proposals(u); }
   @Post('connect') connect(@User('id') u: number, @Body() dto: BankConnectDto) { return this.service.connect(u, dto.bank, dto.country); }
-  @Post('sync') sync(@User('id') u: number) { return this.service.sync(u, true); }
+  @Post('sync') sync(@User('id') u: number, @Req() req: any) { return this.service.sync(u, true, visitorFrom(req.headers['x-real-ip'] ?? req.headers['x-forwarded-for'] ?? req.ip, req.headers['user-agent'])); }
   @Patch('accounts/:id') wallet(@User('id') u: number, @Param('id', ParseIntPipe) id: number, @Body() dto: BankWalletDto) { return this.service.setWallet(u, id, dto.walletId ?? null); }
   @Patch('proposals') markMany(@User('id') u: number, @Body() dto: BankProposalsDto) { return this.service.markMany(u, dto.ids, dto.status); }
   @Patch('proposals/:id') mark(@User('id') u: number, @Param('id', ParseIntPipe) id: number, @Body() dto: BankProposalDto) { return this.service.mark(u, id, dto.status, dto.also); }
@@ -36,6 +37,8 @@ export class VidaBankController {
 
   @Get() async status() { return this.service.status(await this.vida.resolveUserId()); }
   @Get('proposals') async proposals() { return this.service.proposals(await this.vida.resolveUserId()); }
+  /** Vida la pide solo cuando tienes la pantalla abierta, y dice desde dónde. */
+  @Post('sync') async sync(@Body() dto: BankVisitorDto) { return this.service.sync(await this.vida.resolveUserId(), true, visitorFrom(dto.ip, dto.agent)); }
   @Patch('proposals/:id') async mark(@Param('id', ParseIntPipe) id: number, @Body() dto: BankProposalDto) { return this.service.mark(await this.vida.resolveUserId(), id, dto.status, dto.also); }
 }
 

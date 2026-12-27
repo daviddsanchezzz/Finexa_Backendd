@@ -8,8 +8,8 @@ export class BankScheduler {
   private readonly logger = new Logger(BankScheduler.name);
   constructor(private readonly service: BankService) {}
 
-  // Tres al día: muchos bancos admiten cuatro sin que estés delante y así queda una para pedirla a mano.
-  @Cron('0 20 7,14,21 * * *', { timeZone: 'Europe/Madrid' })
+  // Muchos bancos admiten cuatro lecturas al día sin que estés delante. Las que pides tú van aparte.
+  @Cron('0 20 7,12,17,21 * * *', { timeZone: 'Europe/Madrid' })
   async read() {
     if (!readBankConfig()) return;
     try {
