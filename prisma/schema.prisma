@@ -1353,7 +1353,6 @@ model AssetMetadata {
   sourceUrl      String?
   asOfDate       DateTime?
   lastError      String?
-  warnedAt       DateTime?
   syncedAt       DateTime?
 
   createdAt DateTime @default(now())

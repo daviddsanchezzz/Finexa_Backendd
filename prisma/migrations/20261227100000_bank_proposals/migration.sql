@@ -1,9 +1,6 @@
 -- AlterTable
 ALTER TABLE "NotificationPreference" ADD COLUMN     "bankAlerts" BOOLEAN NOT NULL DEFAULT true;
 
--- AlterTable
-ALTER TABLE "AssetMetadata" ADD COLUMN     "warnedAt" TIMESTAMP(3);
-
 -- CreateTable
 CREATE TABLE "BankRequest" (
     "id" SERIAL NOT NULL,
