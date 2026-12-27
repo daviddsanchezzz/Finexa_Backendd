@@ -85,9 +85,9 @@ export class NotificationsService {
       where: { userId },
     });
     if (!prefs) {
-      return { recurringTransactions: false, budgetThresholdAlerts: false };
+      return { recurringTransactions: false, budgetThresholdAlerts: false, bankAlerts: true };
     }
-    return { recurringTransactions: prefs.recurringTransactions, budgetThresholdAlerts: prefs.budgetThresholdAlerts };
+    return { recurringTransactions: prefs.recurringTransactions, budgetThresholdAlerts: prefs.budgetThresholdAlerts, bankAlerts: prefs.bankAlerts };
   }
 
   async updatePreferences(userId: number, dto: UpdatePreferencesDto) {
@@ -148,7 +148,9 @@ export class NotificationsService {
     const webTokens = tokens.filter((t) => t.platform === 'web').map((t) => t.token);
 
     if (nativeTokens.length) await this.sendExpoNotifications(nativeTokens, title, message, { type });
-    if (webTokens.length) await this.sendWebPushNotifications(webTokens, title, message);
+    // Una ruta propia de la app a la que ir al tocar el aviso.
+    const url = typeof data?.url === 'string' && data.url.startsWith('/') ? data.url : undefined;
+    if (webTokens.length) await this.sendWebPushNotifications(webTokens, title, message, url);
   }
 
   // ──────────────────────────────────────────

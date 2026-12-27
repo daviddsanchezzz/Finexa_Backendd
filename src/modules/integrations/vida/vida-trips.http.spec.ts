@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { TripsService } from '../../trips/trips.service';
+import { WorldService } from '../../world/world.service';
 import { BookingExtractService } from '../../trips/ai-extract/booking-extract.service';
 import { McpService } from '../mcp/mcp.service';
 import { VidaIntegrationGuard } from './vida-integration.guard';
@@ -30,6 +31,7 @@ describe('POST /integrations/vida/trips (HTTP)', () => {
         { provide: PrismaService, useValue: { user: { findFirst } } },
         { provide: TripsService, useValue: { getTrips } },
         { provide: BookingExtractService, useValue: {} },
+        { provide: WorldService, useValue: {} },
       ],
     }).compile();
     app = mod.createNestApplication();

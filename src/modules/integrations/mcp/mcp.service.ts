@@ -5,7 +5,9 @@ import type { Request, Response } from 'express';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { TripsService } from '../../trips/trips.service';
 import { BookingExtractService } from '../../trips/ai-extract/booking-extract.service';
+import { WorldService } from '../../world/world.service';
 import { registerTripTools } from './trips.tools';
+import { registerWonderTools } from './wonders.tools';
 
 const jsonRpcError = (res: Response, status: number, code: number, message: string) =>
   res.status(status).json({ jsonrpc: '2.0', error: { code, message }, id: null });
@@ -18,6 +20,7 @@ export class McpService {
     private readonly prisma: PrismaService,
     private readonly trips: TripsService,
     private readonly bookingExtract: BookingExtractService,
+    private readonly world: WorldService,
   ) {}
 
   /** Usuario en cuyo nombre actúa el MCP: el de FINEXA_MCP_USER_EMAIL (o el que indique la integración que lo usa). */
@@ -37,6 +40,7 @@ export class McpService {
 
     const server = new McpServer({ name: 'finexa-trips', version: '1.0.0' });
     registerTripTools(server, { userId, trips: this.trips, bookingExtract: this.bookingExtract });
+    registerWonderTools(server, { userId, world: this.world });
 
     // Sin estado: un servidor + transporte por petición, respuesta JSON simple.
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
