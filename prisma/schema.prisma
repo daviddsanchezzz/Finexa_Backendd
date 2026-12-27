@@ -1551,3 +1551,77 @@ model ExchangeRate {
   @@unique([date, baseCurrency, quoteCurrency])
   @@index([date])
 }
+
+//////////////////////////////////////////////////////////////
+// BANCOS (solo lectura): lo que llega son propuestas.
+// Ninguna de estas tablas mueve saldos ni crea movimientos.
+//////////////////////////////////////////////////////////////
+
+model BankRequest {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  stateHash  String   @unique // SHA-256: el valor real solo viaja al banco y vuelve
+  bank       String
+  country    String
+  validUntil DateTime
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+}
+
+model BankConnection {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  bank       String
+  country    String
+  session    String // cifrado (AES-256-GCM)
+  status     String    @default("active") // "active" | "expired"
+  validUntil DateTime
+  lastTryAt  DateTime?
+  lastSyncAt DateTime?
+  lastError  String?
+  createdAt  DateTime  @default(now())
+
+  accounts BankAccount[]
+
+  @@index([userId])
+}
+
+model BankAccount {
+  id           Int       @id @default(autoincrement())
+  userId       Int
+  connectionId Int
+  hash         String // identificador estable que da el proveedor
+  uid          String // cifrado (AES-256-GCM)
+  name         String
+  last4        String
+  currency     String
+  walletId     Int? // cuenta de Finexa con la que se compara
+  balance      Decimal?  @db.Decimal(14, 2)
+  balanceAt    DateTime?
+  readUntil    DateTime? // hasta dónde se han leído movimientos
+
+  connection BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  movements  BankMovement[]
+
+  @@unique([userId, hash])
+  @@index([connectionId])
+}
+
+model BankMovement {
+  id            Int      @id @default(autoincrement())
+  accountId     Int
+  key           String
+  type          String // "income" | "expense"
+  amount        Decimal  @db.Decimal(14, 2)
+  currency      String
+  date          DateTime
+  text          String
+  status        String   @default("pending") // "pending" | "matched" | "dismissed"
+  transactionId Int? // apunte de Finexa con el que coincide; no es una clave ajena a propósito
+  createdAt     DateTime @default(now())
+
+  account BankAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, key])
+  @@index([accountId, status, date])
+}
