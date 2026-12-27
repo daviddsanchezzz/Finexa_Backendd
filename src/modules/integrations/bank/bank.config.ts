@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createPrivateKey, KeyObject, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createPrivateKey, hkdfSync, KeyObject, randomBytes } from 'node:crypto';
 
 export interface BankConfig {
   appId: string;
@@ -12,19 +12,24 @@ export interface BankConfig {
 }
 
 /**
- * Sin las cuatro variables bien puestas la conexión con bancos no existe: ni rutas útiles ni lecturas automáticas.
+ * Sin el identificador, la clave privada y la dirección de vuelta la conexión con bancos no existe: ni rutas útiles ni lecturas automáticas.
  * Nunca se registra el valor de ninguna.
  */
 export function readBankConfig(env: NodeJS.ProcessEnv = process.env): BankConfig | null {
   const appId = (env.ENABLE_BANKING_APP_ID ?? '').trim();
   const pem = (env.ENABLE_BANKING_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
-  const dataKey = Buffer.from((env.BANK_DATA_KEY ?? '').trim(), 'base64');
+  const ownKey = (env.BANK_DATA_KEY ?? '').trim();
   const redirectUrl = (env.BANK_REDIRECT_URL ?? '').trim();
   const emails = (env.BANK_USER_EMAILS || env.VIDA_INTEGRATION_USER_EMAIL || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
   const appUrl = /^https:\/\/[\w.-]+(:\d+)?\/?$/.test((env.BANK_APP_URL ?? '').trim()) ? env.BANK_APP_URL!.trim().replace(/\/$/, '') : '';
-  if (!emails.length || !appId || !pem || dataKey.length !== 32 || !/^https:\/\/\S+$/.test(redirectUrl)) return null;
+  if (!emails.length || !appId || !pem || !/^https:\/\/\S+$/.test(redirectUrl)) return null;
   try {
     const privateKey = createPrivateKey(pem);
+    // Lo guardado solo sirve junto a esta clave privada, así que el cifrado sale de ella: si cambia, hay que volver a dar permiso igual.
+    const dataKey = ownKey
+      ? Buffer.from(ownKey, 'base64')
+      : Buffer.from(hkdfSync('sha256', privateKey.export({ type: 'pkcs8', format: 'der' }), '', 'finexa-bank-data', 32));
+    if (dataKey.length !== 32) return null;
     return privateKey.asymmetricKeyType === 'rsa' ? { appId, privateKey, dataKey, redirectUrl, emails, appUrl } : null;
   } catch {
     return null;

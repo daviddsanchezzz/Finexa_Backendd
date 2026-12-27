@@ -17,6 +17,15 @@ describe('seguridad de los bancos', () => {
     expect(readBankConfig({ ...env, BANK_APP_URL: 'https://a.test/"><script>' })!.appUrl).toBe('');
     for (const bad of [{ BANK_DATA_KEY: 'corta' }, { ENABLE_BANKING_PRIVATE_KEY: 'no' }, { BANK_REDIRECT_URL: 'http://x.test' }, { ENABLE_BANKING_APP_ID: '' }, { BANK_USER_EMAILS: '' }]) expect(readBankConfig({ ...env, ...bad })).toBeNull();
   });
+  it('sin clave de cifrado propia, la saca de la privada: siempre la misma y distinta para cada una', () => {
+    const { BANK_DATA_KEY: _, ...rest } = env;
+    const key = readBankConfig(rest)!.dataKey;
+    expect(key).toHaveLength(32);
+    expect(readBankConfig({ ...rest, BANK_DATA_KEY: '' })!.dataKey.equals(key)).toBe(true);
+    const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
+    expect(readBankConfig({ ...rest, ENABLE_BANKING_PRIVATE_KEY: other })!.dataKey.equals(key)).toBe(false);
+    expect(readBankConfig(env)!.dataKey.toString('base64')).toBe(env.BANK_DATA_KEY);
+  });
   it('cifra el permiso y nota si lo cambian', () => {
     const key = randomBytes(32);
     const s = seal('sesion', key);
