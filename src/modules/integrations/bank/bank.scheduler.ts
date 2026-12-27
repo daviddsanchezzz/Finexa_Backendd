@@ -13,7 +13,7 @@ export class BankScheduler {
   async read() {
     if (!readBankConfig()) return;
     try {
-      await this.service.sync();
+      await this.service.syncEveryone();
     } catch {
       this.logger.error('No se han podido leer los bancos.');
     }

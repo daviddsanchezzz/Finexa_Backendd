@@ -1,4 +1,4 @@
-import { cleanText, matchOwn, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory } from './bank.rules';
+import { cleanText, matchOwn, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
 
 const tx = (x: any = {}) => ({ transaction_amount: { amount: '12.50', currency: 'EUR' }, credit_debit_indicator: 'DBIT', status: 'BOOK', booking_date: '2026-03-10', creditor: { name: 'Super Muestra' }, ...x });
 const own = (x: Partial<OwnMovement> = {}): OwnMovement => ({ id: 1, type: 'expense', amount: 12.5, date: new Date('2026-03-10T10:00:00Z'), description: 'Super', walletId: 1, fromWalletId: null, toWalletId: null, categoryId: 7, subcategoryId: null, ...x });
@@ -9,6 +9,10 @@ describe('reglas del banco', () => {
     const t = cleanText(['Super Muestra', 'COMPRA TARJ. 5402XXXXXXXX1234 SUPER MUESTRA', 'ES91 2100 0418 4502 0005 1332']);
     expect(t).toContain('Super Muestra');
     expect(t).not.toMatch(/5402|1234|2100|1332/);
+  });
+  it('enseña un nombre corto y sin gritar', () => {
+    expect(titleOf('SUPER ÑANDÚ S.L. · COMPRA')).toBe('Super Ñandú S.L.');
+    expect(titleOf('iTienda · x')).toBe('iTienda');
   });
   it('ignora lo pendiente y lo ilegible, y no confunde dos cargos iguales con uno', () => {
     expect(readTransactions([tx({ status: 'PDNG' }), tx({ transaction_amount: { amount: 'x', currency: 'EUR' } }), tx({ booking_date: null })])).toEqual([]);

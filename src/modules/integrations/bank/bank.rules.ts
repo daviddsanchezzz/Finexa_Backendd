@@ -99,6 +99,12 @@ export function pairTransfers(bank: BankMove[]): Map<number, number> {
   return out;
 }
 
+/** Nombre corto para enseñar: la primera parte, sin gritar. */
+export function titleOf(text: string): string {
+  const first = text.split(' · ')[0].trim();
+  return (first === first.toUpperCase() ? first.toLowerCase().replace(/(^|[\s.'-])\p{L}/gu, (c) => c.toUpperCase()) : first).slice(0, 80);
+}
+
 const NOISE = new Set(['compra', 'compras', 'tarjeta', 'tarj', 'pago', 'pagos', 'recibo', 'cargo', 'abono', 'bizum', 'transferencia', 'transf', 'movil', 'internet', 'para', 'desde', 'favor', 'concepto', 'adeudo', 'operacion', 'comercio', 'contactless', 'espana', 'barcelona', 'madrid']);
 export function words(text: string | null): string[] {
   const plain = (text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

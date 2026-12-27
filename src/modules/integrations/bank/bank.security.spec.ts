@@ -5,7 +5,7 @@ import { readBankConfig, seal, unseal } from './bank.config';
 import { EnableBankingClient } from './enable-banking.client';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const env: any = { ENABLE_BANKING_APP_ID: 'app', ENABLE_BANKING_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }), BANK_DATA_KEY: randomBytes(32).toString('base64'), BANK_REDIRECT_URL: 'https://x.test/cb' };
+const env: any = { ENABLE_BANKING_APP_ID: 'app', ENABLE_BANKING_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }), BANK_DATA_KEY: randomBytes(32).toString('base64'), BANK_REDIRECT_URL: 'https://x.test/cb', BANK_USER_EMAILS: 'Yo@x.test' };
 
 describe('seguridad de los bancos', () => {
   afterEach(() => jest.restoreAllMocks());
@@ -13,7 +13,9 @@ describe('seguridad de los bancos', () => {
   it('está apagado si falta algo o está mal', () => {
     expect(readBankConfig(env)).not.toBeNull();
     expect(readBankConfig({})).toBeNull();
-    for (const bad of [{ BANK_DATA_KEY: 'corta' }, { ENABLE_BANKING_PRIVATE_KEY: 'no' }, { BANK_REDIRECT_URL: 'http://x.test' }, { ENABLE_BANKING_APP_ID: '' }]) expect(readBankConfig({ ...env, ...bad })).toBeNull();
+    expect(readBankConfig(env)!.emails).toEqual(['yo@x.test']);
+    expect(readBankConfig({ ...env, BANK_APP_URL: 'https://a.test/"><script>' })!.appUrl).toBe('');
+    for (const bad of [{ BANK_DATA_KEY: 'corta' }, { ENABLE_BANKING_PRIVATE_KEY: 'no' }, { BANK_REDIRECT_URL: 'http://x.test' }, { ENABLE_BANKING_APP_ID: '' }, { BANK_USER_EMAILS: '' }]) expect(readBankConfig({ ...env, ...bad })).toBeNull();
   });
   it('cifra el permiso y nota si lo cambian', () => {
     const key = randomBytes(32);

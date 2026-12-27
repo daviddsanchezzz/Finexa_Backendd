@@ -1,3 +1,9 @@
+-- AlterTable
+ALTER TABLE "NotificationPreference" ADD COLUMN     "bankAlerts" BOOLEAN NOT NULL DEFAULT true;
+
+-- AlterTable
+ALTER TABLE "AssetMetadata" ADD COLUMN     "warnedAt" TIMESTAMP(3);
+
 -- CreateTable
 CREATE TABLE "BankRequest" (
     "id" SERIAL NOT NULL,
@@ -24,6 +30,7 @@ CREATE TABLE "BankConnection" (
     "lastTryAt" TIMESTAMP(3),
     "lastSyncAt" TIMESTAMP(3),
     "lastError" TEXT,
+    "warnedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "BankConnection_pkey" PRIMARY KEY ("id")
@@ -59,6 +66,7 @@ CREATE TABLE "BankMovement" (
     "text" TEXT NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'pending',
     "transactionId" INTEGER,
+    "seenAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "BankMovement_pkey" PRIMARY KEY ("id")

@@ -5,6 +5,10 @@ export interface BankConfig {
   privateKey: KeyObject;
   dataKey: Buffer;
   redirectUrl: string;
+  /** Quién puede conectar bancos: el proveedor solo da acceso a las cuentas del titular. */
+  emails: string[];
+  /** A dónde lleva el botón de volver; vacío si no se ha puesto. */
+  appUrl: string;
 }
 
 /**
@@ -16,10 +20,12 @@ export function readBankConfig(env: NodeJS.ProcessEnv = process.env): BankConfig
   const pem = (env.ENABLE_BANKING_PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
   const dataKey = Buffer.from((env.BANK_DATA_KEY ?? '').trim(), 'base64');
   const redirectUrl = (env.BANK_REDIRECT_URL ?? '').trim();
-  if (!appId || !pem || dataKey.length !== 32 || !/^https:\/\/\S+$/.test(redirectUrl)) return null;
+  const emails = (env.BANK_USER_EMAILS || env.VIDA_INTEGRATION_USER_EMAIL || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
+  const appUrl = /^https:\/\/[\w.-]+(:\d+)?\/?$/.test((env.BANK_APP_URL ?? '').trim()) ? env.BANK_APP_URL!.trim().replace(/\/$/, '') : '';
+  if (!emails.length || !appId || !pem || dataKey.length !== 32 || !/^https:\/\/\S+$/.test(redirectUrl)) return null;
   try {
     const privateKey = createPrivateKey(pem);
-    return privateKey.asymmetricKeyType === 'rsa' ? { appId, privateKey, dataKey, redirectUrl } : null;
+    return privateKey.asymmetricKeyType === 'rsa' ? { appId, privateKey, dataKey, redirectUrl, emails, appUrl } : null;
   } catch {
     return null;
   }

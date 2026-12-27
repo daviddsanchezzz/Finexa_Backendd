@@ -1,9 +1,9 @@
 import { BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { VidaIntegrationService } from '../vida/vida-integration.service';
+import { NotificationsService } from '../../notifications/notifications.service';
 import { BankConfig, readBankConfig, seal, unseal } from './bank.config';
-import { matchOwn, MATCH_DAYS, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory } from './bank.rules';
+import { matchOwn, MATCH_DAYS, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
 import { BankApiError, EnableBankingClient } from './enable-banking.client';
 
 const DAY = 86_400_000;
@@ -12,6 +12,7 @@ const CONSENT_DAYS = 180;
 const FIRST_DAYS = 30; // lo que se lee la primera vez
 const OVERLAP_DAYS = 10; // los bancos contabilizan con retraso
 const REQUEST_MS = 15 * 60_000;
+const WARN_DAYS = 7;
 const MANUAL_GAP = HOUR; // muchos bancos admiten unas 4 lecturas al día
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -34,11 +35,11 @@ const explain = (code: string) => MESSAGES[code] ?? 'Tu banco no ha respondido b
 @Injectable()
 export class BankService {
   private readonly logger = new Logger(BankService.name);
-  private running: Promise<void> | null = null;
+  private readonly running = new Map<number, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly vida: VidaIntegrationService,
+    private readonly notifications: NotificationsService,
     private readonly api: EnableBankingClient,
   ) {}
 
@@ -46,6 +47,18 @@ export class BankService {
     const config = readBankConfig();
     if (!config) throw new NotFoundException('La conexión con bancos no está activada.');
     return config;
+  }
+
+  /** La conexión activada y permitida para este usuario; si no, como si no existiera. */
+  private async open(userId: number): Promise<BankConfig> {
+    const config = this.config();
+    if (!(await this.allowed(config, userId))) throw new NotFoundException('La conexión con bancos no está activada.');
+    return config;
+  }
+
+  private async allowed(config: BankConfig, userId: number) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+    return Boolean(user && config.emails.includes(user.email.trim().toLowerCase()));
   }
 
   private async ask<T>(job: Promise<T>): Promise<T> {
@@ -57,9 +70,9 @@ export class BankService {
     }
   }
 
-  async status() {
-    if (!readBankConfig()) return { enabled: false, connections: [] };
-    const userId = await this.vida.resolveUserId();
+  async status(userId: number) {
+    const config = readBankConfig();
+    if (!config || !(await this.allowed(config, userId))) return { enabled: false, connections: [] };
     const [connections, wallets] = await Promise.all([
       this.prisma.bankConnection.findMany({ where: { userId }, include: { accounts: { orderBy: { id: 'asc' } } }, orderBy: { id: 'asc' } }),
       this.prisma.wallet.findMany({ where: { userId, active: true }, select: { id: true, name: true, balance: true } }),
@@ -84,16 +97,15 @@ export class BankService {
     };
   }
 
-  async banks(country = 'ES') {
+  async banks(userId: number, country = 'ES') {
     if (!/^[A-Z]{2}$/.test(country)) throw new BadRequestException('País no válido.');
-    const list = await this.ask(this.api.banks(this.config(), country));
+    const list = await this.ask(this.api.banks(await this.open(userId), country));
     return { banks: list.map((b) => ({ name: b.name, country: b.country, beta: Boolean(b.beta) })) };
   }
 
   /** Devuelve la dirección del banco donde das el permiso. La contraseña se escribe allí, nunca aquí. */
-  async connect(bank: string, country = 'ES') {
-    const config = this.config();
-    const userId = await this.vida.resolveUserId();
+  async connect(userId: number, bank: string, country = 'ES') {
+    const config = await this.open(userId);
     const found = (await this.ask(this.api.banks(config, country))).find((b) => b.name === bank);
     if (!found) throw new BadRequestException('Ese banco no está disponible.');
     const longest = found.maximum_consent_validity ? found.maximum_consent_validity * 1000 : CONSENT_DAYS * DAY;
@@ -108,6 +120,8 @@ export class BankService {
   }
 
   /** Vuelta del banco. La petición vale una sola vez y caduca a los 15 minutos. */
+  get appUrl() { return readBankConfig()?.appUrl ?? ''; }
+
   async finish(state?: string, code?: string): Promise<boolean> {
     const config = this.config();
     if (!state || state.length > 200) return false;
@@ -147,9 +161,8 @@ export class BankService {
     return true;
   }
 
-  async setWallet(id: number, walletId: number | null) {
-    this.config();
-    const userId = await this.vida.resolveUserId();
+  async setWallet(userId: number, id: number, walletId: number | null) {
+    await this.open(userId);
     const account = await this.prisma.bankAccount.findFirst({ where: { id, userId } });
     if (!account) throw new NotFoundException('Esa cuenta del banco no existe.');
     if (walletId) {
@@ -164,13 +177,12 @@ export class BankService {
       // Con otra cuenta, lo unido antes ya no vale.
       this.prisma.bankMovement.updateMany({ where: { accountId: id, status: 'matched' }, data: { status: 'pending', transactionId: null } }),
     ]);
-    return this.status();
+    return this.status(userId);
   }
 
   /** Retira el permiso en el banco y borra lo guardado. Tus movimientos de Finexa se quedan igual. */
-  async disconnect(id: number) {
-    const config = this.config();
-    const userId = await this.vida.resolveUserId();
+  async disconnect(userId: number, id: number) {
+    const config = await this.open(userId);
     const connection = await this.prisma.bankConnection.findFirst({ where: { id, userId } });
     if (!connection) throw new NotFoundException('Ese banco no está conectado.');
     try {
@@ -180,19 +192,62 @@ export class BankService {
       if (!error.expired && error.status !== 404) throw new BadGatewayException('No se ha podido retirar el permiso en el banco. Inténtalo de nuevo.');
     }
     await this.prisma.bankConnection.delete({ where: { id } });
-    return this.status();
+    return this.status(userId);
   }
 
-  async sync(manual = false) {
-    this.config();
-    const userId = await this.vida.resolveUserId();
-    this.running ??= this.readAll(userId, manual).finally(() => { this.running = null; });
-    await this.running;
-    return this.status();
+  async sync(userId: number, manual = false) {
+    const config = await this.open(userId);
+    let job = this.running.get(userId);
+    if (!job) {
+      job = this.readAll(config, userId, manual).finally(() => this.running.delete(userId));
+      this.running.set(userId, job);
+    }
+    await job;
+    return this.status(userId);
   }
 
-  private async readAll(userId: number, manual: boolean) {
-    const config = this.config();
+  /** Lectura automática de todos los que tienen un banco conectado, y aviso si parece que falta algo. */
+  async syncEveryone() {
+    const rows = await this.prisma.bankConnection.findMany({ distinct: ['userId'], select: { userId: true } });
+    for (const { userId } of rows) {
+      try {
+        await this.sync(userId);
+        await this.notify(userId);
+      } catch (error) {
+        this.logger.warn(`Usuario ${userId}: ${error instanceof Error ? error.name : 'error'}`);
+      }
+    }
+  }
+
+  /** Un solo aviso por lectura, y cada movimiento se avisa una vez. Lo que ya viste en la lista no se avisa. */
+  private async notify(userId: number) {
+    const { proposals } = await this.proposals(userId, false);
+    const prefs = await this.notifications.getPreferences(userId);
+    const url = '/?bancos=1';
+    const fresh = proposals.filter((p) => !p.seen);
+    if (fresh.length) {
+      if (prefs.bankAlerts) {
+        const [first] = fresh;
+        const what = { expense: 'un gasto', income: 'un ingreso', transfer: 'un traspaso' }[first.type] ?? 'un movimiento';
+        const amount = new Intl.NumberFormat('es-ES', { style: 'currency', currency: first.currency }).format(first.amount);
+        await this.notifications.notifyUser(
+          userId,
+          fresh.length === 1 ? `Puede que falte ${what}` : `Puede que falten ${fresh.length} movimientos`,
+          fresh.length === 1 ? `${first.title || first.bank}, ${amount}. Revísalo y decide si lo apuntas.` : `Entre ellos, ${first.title || first.bank}, ${amount}. Revísalos y decide cuáles apuntas.`,
+          'bank_missing', { url },
+        );
+      }
+      await this.prisma.bankMovement.updateMany({ where: { id: { in: fresh.flatMap((p) => (p.also ? [p.id, p.also] : [p.id])) } }, data: { seenAt: new Date() } });
+    }
+    const ending = await this.prisma.bankConnection.findMany({ where: { userId, warnedAt: null, OR: [{ status: 'expired' }, { validUntil: { lt: new Date(Date.now() + WARN_DAYS * DAY) } }] } });
+    for (const c of ending) {
+      const over = c.status === 'expired' || c.validUntil.getTime() < Date.now();
+      await this.prisma.bankConnection.update({ where: { id: c.id }, data: { warnedAt: new Date() } });
+      if (prefs.bankAlerts) await this.notifications.notifyUser(userId, over ? `${c.bank} se ha desconectado` : `El permiso de ${c.bank} caduca pronto`, 'Vuelve a conectarlo para seguir viendo lo que falta por apuntar.', 'bank_expiring', { url });
+    }
+  }
+
+  private async readAll(config: BankConfig, userId: number, manual: boolean) {
     const connections = await this.prisma.bankConnection.findMany({ where: { userId, status: 'active', validUntil: { gt: new Date() } }, include: { accounts: true } });
     for (const c of connections) {
       if (manual && c.lastTryAt && Date.now() - c.lastTryAt.getTime() < MANUAL_GAP) continue;
@@ -221,13 +276,12 @@ export class BankService {
   }
 
   /** Lo que ha llegado del banco y no está en Finexa, con lo que Vida te sugeriría. Solo una lista. */
-  async proposals() {
-    this.config();
-    const userId = await this.vida.resolveUserId();
+  async proposals(userId: number, look = true) {
+    await this.open(userId);
     const accounts = await this.prisma.bankAccount.findMany({ where: { userId }, include: { connection: { select: { bank: true } } } });
     const linked = accounts.filter((a) => a.walletId);
     const unlinked = accounts.filter((a) => !a.walletId).map((a) => ({ id: a.id, bank: a.connection.bank, name: a.name, last4: a.last4 }));
-    if (!linked.length) return { proposals: [], unlinked };
+    if (!linked.length) return { proposals: [], dismissed: [], unlinked };
     const byId = new Map(linked.map((a) => [a.id, a]));
     const rows = await this.prisma.bankMovement.findMany({ where: { accountId: { in: linked.map((a) => a.id) } }, orderBy: [{ date: 'desc' }, { id: 'desc' }], take: 2000 });
     const open = rows.filter((r) => r.status === 'pending');
@@ -254,16 +308,25 @@ export class BankService {
     const left = waiting.filter((m) => !found.has(m.id)).sort((a, b) => b.date.getTime() - a.date.getTime() || b.id - a.id);
     const pairs = pairTransfers(left);
     const learned = kept.map((r) => ({ type: r.type, text: r.text, categoryId: ownById.get(r.transactionId!)!.categoryId, subcategoryId: ownById.get(r.transactionId!)!.subcategoryId }));
+    const seen = new Set(rows.filter((r) => r.seenAt).map((r) => r.id));
     const wallets = new Map(left.map((m) => [m.id, m.walletId]));
     const accountOf = new Map(rows.map((r) => [r.id, r.accountId]));
+    if (look) {
+      const unseen = left.filter((m) => !seen.has(m.id)).map((m) => m.id);
+      if (unseen.length) await this.prisma.bankMovement.updateMany({ where: { id: { in: unseen } }, data: { seenAt: new Date() } });
+    }
+    // Las dos mitades de un traspaso se quitan juntas y se recuperan juntas.
+    const removed = rows.filter((r) => r.status === 'dismissed');
+    const gone = pairTransfers(removed.map(move));
     return {
       unlinked,
+      dismissed: removed.filter((r) => !(r.type === 'income' && gone.has(r.id))).slice(0, 20).map((r) => ({ id: r.id, also: gone.get(r.id) ?? null, type: gone.has(r.id) ? 'transfer' : r.type, amount: Number(r.amount), currency: r.currency, date: ymd(r.date), title: titleOf(r.text) })),
       proposals: left
         // Un traspaso entre tus cuentas sale una vez, por el lado del que sale el dinero.
         .filter((m) => !(m.type === 'income' && pairs.has(m.id)))
         .map((m) => {
           const other = pairs.get(m.id);
-          const base = { id: m.id, amount: m.amount, date: ymd(m.date), text: m.text, bank: byId.get(accountOf.get(m.id)!)!.connection.bank };
+          const base = { id: m.id, amount: m.amount, currency: byId.get(accountOf.get(m.id)!)!.currency, date: ymd(m.date), title: titleOf(m.text), text: m.text, seen: seen.has(m.id), bank: byId.get(accountOf.get(m.id)!)!.connection.bank };
           if (other) return { ...base, also: other, type: 'transfer', fromWalletId: m.walletId, toWalletId: wallets.get(other) ?? null, walletId: null, categoryId: null, subcategoryId: null };
           const category = suggestCategory(m, own, learned);
           return { ...base, also: null, type: m.type, walletId: m.walletId, fromWalletId: null, toWalletId: null, categoryId: category?.categoryId ?? null, subcategoryId: category?.subcategoryId ?? null };
@@ -271,17 +334,18 @@ export class BankService {
     };
   }
 
-  async mark(id: number, status: 'dismissed' | 'pending') {
-    this.config();
-    const userId = await this.vida.resolveUserId();
-    const { count } = await this.prisma.bankMovement.updateMany({ where: { id, account: { userId }, status: { in: ['pending', 'dismissed'] } }, data: { status } });
+  /** Quita o recupera una propuesta. En un traspaso, `also` es la otra mitad. */
+  async mark(userId: number, id: number, status: 'dismissed' | 'pending', also?: number) {
+    await this.open(userId);
+    const ids = also ? [id, also] : [id];
+    const { count } = await this.prisma.bankMovement.updateMany({ where: { id: { in: ids }, account: { userId }, status: { in: ['pending', 'dismissed'] } }, data: { status, seenAt: new Date() } });
     if (!count) throw new NotFoundException('Esa propuesta ya no está.');
     return { id, status };
   }
 
   /** Para avisar antes de conectar: ¿la aplicación del proveedor tiene también pagos activados? */
-  async check() {
-    const app = await this.ask(this.api.application(this.config()));
+  async check(userId: number) {
+    const app = await this.ask(this.api.application(await this.open(userId)));
     return { active: Boolean(app.active), payments: (app.services ?? []).includes('PIS') };
   }
 }

@@ -8,4 +8,8 @@ export class UpdatePreferencesDto {
   @IsOptional()
   @IsBoolean()
   budgetThresholdAlerts?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  bankAlerts?: boolean;
 }

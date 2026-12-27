@@ -10,4 +10,5 @@ export class BankWalletDto {
 /** Lo único que se puede hacer con una propuesta: quitarla de la lista o recuperarla. */
 export class BankProposalDto {
   @IsIn(['dismissed', 'pending']) status: 'dismissed' | 'pending';
+  @IsOptional() @IsInt() also?: number;
 }

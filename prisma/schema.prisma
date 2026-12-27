@@ -692,6 +692,7 @@ model NotificationPreference {
 
   recurringTransactions Boolean @default(false)
   budgetThresholdAlerts Boolean @default(false)
+  bankAlerts            Boolean @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1352,6 +1353,7 @@ model AssetMetadata {
   sourceUrl      String?
   asOfDate       DateTime?
   lastError      String?
+  warnedAt       DateTime?
   syncedAt       DateTime?
 
   createdAt DateTime @default(now())
@@ -1579,6 +1581,7 @@ model BankConnection {
   lastTryAt  DateTime?
   lastSyncAt DateTime?
   lastError  String?
+  warnedAt   DateTime?
   createdAt  DateTime  @default(now())
 
   accounts BankAccount[]
@@ -1608,17 +1611,18 @@ model BankAccount {
 }
 
 model BankMovement {
-  id            Int      @id @default(autoincrement())
+  id            Int       @id @default(autoincrement())
   accountId     Int
   key           String
   type          String // "income" | "expense"
-  amount        Decimal  @db.Decimal(14, 2)
+  amount        Decimal   @db.Decimal(14, 2)
   currency      String
   date          DateTime
   text          String
-  status        String   @default("pending") // "pending" | "matched" | "dismissed"
+  status        String    @default("pending") // "pending" | "matched" | "dismissed"
   transactionId Int? // apunte de Finexa con el que coincide; no es una clave ajena a propósito
-  createdAt     DateTime @default(now())
+  seenAt        DateTime? // ya se ha enseñado o avisado
+  createdAt     DateTime  @default(now())
 
   account BankAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
