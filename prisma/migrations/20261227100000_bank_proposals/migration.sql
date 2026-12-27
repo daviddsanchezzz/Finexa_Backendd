@@ -93,3 +93,10 @@ ALTER TABLE "BankAccount" ADD CONSTRAINT "BankAccount_connectionId_fkey" FOREIGN
 -- AddForeignKey
 ALTER TABLE "BankMovement" ADD CONSTRAINT "BankMovement_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "BankAccount"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+
+-- La base está en Supabase: sin esto, su API pública podría leer estas tablas.
+-- El servidor entra como dueño de las tablas y no le afecta.
+ALTER TABLE "BankRequest" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "BankConnection" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "BankAccount" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "BankMovement" ENABLE ROW LEVEL SECURITY;
