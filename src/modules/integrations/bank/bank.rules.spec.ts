@@ -1,4 +1,4 @@
-import { cleanText, matchOwn, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
+import { cleanText, likelyOwn, matchOwn, matchSums, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
 
 const tx = (x: any = {}) => ({ transaction_amount: { amount: '12.50', currency: 'EUR' }, credit_debit_indicator: 'DBIT', status: 'BOOK', booking_date: '2026-03-10', creditor: { name: 'Super Muestra' }, ...x });
 const own = (x: Partial<OwnMovement> = {}): OwnMovement => ({ id: 1, type: 'expense', amount: 12.5, date: new Date('2026-03-10T10:00:00Z'), description: 'Super', walletId: 1, fromWalletId: null, toWalletId: null, categoryId: 7, subcategoryId: null, ...x });
@@ -49,5 +49,28 @@ describe('reglas del banco', () => {
     const b = (balance_type: string, amount: string, currency = 'EUR') => ({ balance_type, balance_amount: { amount, currency } });
     expect(pickBalance([b('ITAV', '90'), b('CLBD', '100.10')], 'EUR')).toBe(100.1);
     expect(pickBalance([b('CLBD', '1', 'USD')], 'EUR')).toBeNull();
+  });
+  it('reconoce varias compras del mismo sitio apuntadas juntas, sin adivinar', () => {
+    const a = bank({ id: 1, amount: 4.77, text: 'Super Muestra' });
+    const b = bank({ id: 2, amount: 0.25, text: 'SUPER MUESTRA' });
+    expect([...matchSums([a, b], [own({ amount: 5.02, description: '' })])]).toEqual([[1, 1], [2, 1]]);
+    expect(matchSums([a, { ...b, text: 'Bar Ejemplo' }], [own({ amount: 5.02 })]).size).toBe(0);
+    expect(matchSums([a, b], [own({ amount: 5.03 })]).size).toBe(0);
+    expect(matchSums([a, b, { ...b, id: 3 }], [own({ amount: 5.02 })]).size).toBe(0);
+    expect(matchSums([a, b], [own({ amount: 5.02, walletId: 2 })]).size).toBe(0);
+  });
+  it('da pistas de lo que ya está apuntado de otra forma', () => {
+    const kind = (b: any[], o: OwnMovement[]) => likelyOwn(b, o).get(b[0].id)?.kind;
+    const bar = bank({ id: 101, amount: 7.5, text: 'Bar Ejemplo' });
+    expect(kind([bank(), bar], [own({ amount: 20 })])).toBe('sum');
+    expect(likelyOwn([bank(), bar], [own({ amount: 20 })]).get(101)).toEqual({ kind: 'sum', with: [100], own: [1] });
+    expect(kind([bank()], [own({ date: new Date('2026-03-20T10:00:00Z') })])).toBe('late');
+    expect(kind([bank()], [own({ walletId: 2 })])).toBe('wallet');
+    expect(kind([bank()], [own({ amount: 10 }), own({ id: 2, amount: 2.5 })])).toBe('split');
+    expect(kind([bank()], [own({ amount: 13 })])).toBe('close');
+    expect(kind([bank({ amount: 30 }), bank({ id: 102, type: 'income', amount: 15, text: 'Persona Muestra' })], [own({ amount: 15 })])).toBe('net');
+    expect(kind([bank()], [own({ amount: 14 })])).toBeUndefined();
+    // Un apunte no puede explicar dos movimientos.
+    expect(likelyOwn([bank(), bank({ id: 101 })], [own({ walletId: 2 })]).size).toBe(1);
   });
 });

@@ -138,3 +138,91 @@ export function suggestCategory(
   const [c, s] = ranked[0][0].split(':');
   return { categoryId: Number(c), subcategoryId: s ? Number(s) : null };
 }
+
+const cents = (n: number) => Math.round(n * 100);
+const merchant = (text: string) => words(titleOf(text)).join(' ') || titleOf(text).toLowerCase();
+
+/** Grupos de 2 a `max` elementos que suman exactamente `target` céntimos. Pocos candidatos: se recorta para no probar miles. */
+function subsets<T>(items: T[], value: (x: T) => number, target: number, max: number): T[][] {
+  const list = items.filter((x) => value(x) > 0 && value(x) < target).slice(0, 14);
+  const out: T[][] = [];
+  const walk = (from: number, left: number, picked: T[]) => {
+    if (left === 0 && picked.length > 1) { out.push(picked); return; }
+    if (left <= 0 || picked.length === max) return;
+    for (let i = from; i < list.length; i++) walk(i + 1, left - value(list[i]), [...picked, list[i]]);
+  };
+  walk(0, target, []);
+  return out;
+}
+const spread = (dates: Date[]) => Math.max(...dates.map(day)) - Math.min(...dates.map(day));
+
+/**
+ * Varias compras en el mismo sitio apuntadas juntas: 4,77 + 0,25 en el súper y un solo apunte de 5,02.
+ * Solo con el mismo comercio y suma exacta; si hay más de una combinación posible, no se adivina.
+ */
+export function matchSums(bank: BankMove[], own: OwnMovement[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const o of own) {
+    if (o.type === 'transfer') continue;
+    const near = bank.filter((b) => !out.has(b.id) && b.walletId != null && b.walletId === o.walletId && b.type === o.type && Math.abs(day(b.date) - day(o.date)) <= MATCH_DAYS);
+    const shops = new Map<string, BankMove[]>();
+    for (const b of near) shops.set(merchant(b.text), [...(shops.get(merchant(b.text)) ?? []), b]);
+    const found = [...shops].filter(([name]) => name).flatMap(([, list]) => subsets(list, (b) => cents(b.amount), cents(o.amount), 4));
+    if (found.length === 1) for (const b of found[0]) out.set(b.id, o.id);
+  }
+  return out;
+}
+
+export type LikelyKind = 'late' | 'wallet' | 'sum' | 'split' | 'net' | 'close';
+export interface Likely { kind: LikelyKind; with: number[]; own: number[] }
+
+/**
+ * Lo que seguramente ya está apuntado de otra forma. Es una pista para enseñar, no una unión: la persona lo confirma.
+ * Cada apunte y cada movimiento sirven para una sola pista, empezando por las más seguras.
+ */
+export function likelyOwn(bank: BankMove[], own: OwnMovement[]): Map<number, Likely> {
+  type Option = { kind: LikelyKind; bank: BankMove[]; own: OwnMovement[]; gap: number };
+  const options: Option[] = [];
+  const gap = (b: BankMove, o: OwnMovement) => Math.abs(day(b.date) - day(o.date));
+  const moves = bank.filter((b) => b.walletId != null);
+  for (const b of moves) {
+    for (const o of own) {
+      const d = gap(b, o);
+      if (same(b.amount, o.amount)) {
+        const here = o.type === 'transfer' ? (b.type === 'expense' ? o.fromWalletId : o.toWalletId) === b.walletId : o.type === b.type && o.walletId === b.walletId;
+        if (here && d <= 12) options.push({ kind: 'late', bank: [b], own: [o], gap: d });
+        else if (!here && o.type === b.type && d <= MATCH_DAYS) options.push({ kind: 'wallet', bank: [b], own: [o], gap: d });
+      } else if (o.type === b.type && o.walletId === b.walletId && Number.isInteger(o.amount) && Math.abs(o.amount - b.amount) < 1 && b.amount >= 5 && d <= 2) {
+        // Apuntado redondeando: 23,40 como 24 o como 23.
+        options.push({ kind: 'close', bank: [b], own: [o], gap: d });
+      }
+    }
+    // Una compra repartida en varios apuntes, por ejemplo en dos categorías.
+    const parts = own.filter((o) => o.type === b.type && o.walletId === b.walletId && gap(b, o) <= 3);
+    for (const set of subsets(parts, (o) => cents(o.amount), cents(b.amount), 3)) if (spread(set.map((o) => o.date)) <= 1) options.push({ kind: 'split', bank: [b], own: set, gap: Math.max(...set.map((o) => gap(b, o))) });
+  }
+  for (const o of own) {
+    if (o.type === 'transfer') continue;
+    const near = moves.filter((b) => b.walletId === o.walletId && gap(b, o) <= MATCH_DAYS);
+    for (const set of subsets(near.filter((b) => b.type === o.type), (b) => cents(b.amount), cents(o.amount), 3)) if (spread(set.map((b) => b.date)) <= 2) options.push({ kind: 'sum', bank: set, own: [o], gap: Math.max(...set.map((b) => gap(b, o))) });
+    // Pagaste tú, te devolvieron una parte y apuntaste solo lo tuyo.
+    if (o.type !== 'expense') continue;
+    const back = near.filter((b) => b.type === 'income');
+    for (const b of near.filter((x) => x.type === 'expense' && x.amount > o.amount)) {
+      const rest = cents(b.amount) - cents(o.amount);
+      const after = back.filter((i) => day(i.date) >= day(b.date));
+      const sets = [...after.filter((i) => cents(i.amount) === rest).map((i) => [i]), ...subsets(after, (i) => cents(i.amount), rest, 2)];
+      for (const set of sets) options.push({ kind: 'net', bank: [b, ...set], own: [o], gap: Math.max(...set.map((i) => gap(i, o))) });
+    }
+  }
+  const rank: LikelyKind[] = ['late', 'wallet', 'sum', 'net', 'split', 'close'];
+  options.sort((x, y) => rank.indexOf(x.kind) - rank.indexOf(y.kind) || x.bank.length + x.own.length - y.bank.length - y.own.length || x.gap - y.gap || x.bank[0].id - y.bank[0].id);
+  const out = new Map<number, Likely>();
+  const usedOwn = new Set<number>();
+  for (const x of options) {
+    if (x.bank.some((b) => out.has(b.id)) || x.own.some((o) => usedOwn.has(o.id))) continue;
+    for (const o of x.own) usedOwn.add(o.id);
+    for (const b of x.bank) out.set(b.id, { kind: x.kind, with: x.bank.filter((y) => y.id !== b.id).map((y) => y.id), own: x.own.map((o) => o.id) });
+  }
+  return out;
+}

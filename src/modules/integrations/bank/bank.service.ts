@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { BankConfig, readBankConfig, seal, unseal } from './bank.config';
-import { matchOwn, MATCH_DAYS, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
+import { likelyOwn, matchOwn, matchSums, MATCH_DAYS, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
 import { BankApiError, EnableBankingClient } from './enable-banking.client';
 
 const DAY = 86_400_000;
@@ -74,7 +74,7 @@ export class BankService {
     const config = readBankConfig();
     if (!config || !(await this.allowed(config, userId))) return { enabled: false, connections: [] };
     const [connections, wallets] = await Promise.all([
-      this.prisma.bankConnection.findMany({ where: { userId }, include: { accounts: { orderBy: { id: 'asc' } } }, orderBy: { id: 'asc' } }),
+      this.prisma.bankConnection.findMany({ where: { userId }, include: { accounts: { orderBy: { id: 'asc' }, include: { _count: { select: { movements: true } } } } }, orderBy: { id: 'asc' } }),
       this.prisma.wallet.findMany({ where: { userId, active: true }, select: { id: true, name: true, balance: true } }),
     ]);
     const byId = new Map(wallets.map((w) => [w.id, w]));
@@ -91,6 +91,8 @@ export class BankService {
             wallet: wallet ? { id: wallet.id, name: wallet.name, balance: num(wallet.balance) } : null,
             // Positivo: en el banco hay más de lo que dice Finexa.
             difference: wallet && balance !== null ? num(balance - wallet.balance) : null,
+            // Vacía y sin usar, como la cuenta en libras que abre Revolut: no hay nada que comparar.
+            idle: !wallet && balance === 0 && !a._count.movements,
           };
         }),
       })),
@@ -278,9 +280,9 @@ export class BankService {
   /** Lo que ha llegado del banco y no está en Finexa, con lo que Vida te sugeriría. Solo una lista. */
   async proposals(userId: number, look = true) {
     await this.open(userId);
-    const accounts = await this.prisma.bankAccount.findMany({ where: { userId }, include: { connection: { select: { bank: true } } } });
+    const accounts = await this.prisma.bankAccount.findMany({ where: { userId }, include: { connection: { select: { bank: true } }, _count: { select: { movements: true } } } });
     const linked = accounts.filter((a) => a.walletId);
-    const unlinked = accounts.filter((a) => !a.walletId).map((a) => ({ id: a.id, bank: a.connection.bank, name: a.name, last4: a.last4 }));
+    const unlinked = accounts.filter((a) => !a.walletId && !(a.balance !== null && Number(a.balance) === 0 && !a._count.movements)).map((a) => ({ id: a.id, bank: a.connection.bank, name: a.name, last4: a.last4 }));
     if (!linked.length) return { proposals: [], dismissed: [], unlinked };
     const byId = new Map(linked.map((a) => [a.id, a]));
     const rows = await this.prisma.bankMovement.findMany({ where: { accountId: { in: linked.map((a) => a.id) } }, orderBy: [{ date: 'desc' }, { id: 'desc' }], take: 2000 });
@@ -299,6 +301,10 @@ export class BankService {
     const move = (r: (typeof rows)[number]) => ({ id: r.id, walletId: byId.get(r.accountId)?.walletId ?? null, type: r.type, amount: Number(r.amount), date: r.date, text: r.text });
     const waiting = [...open, ...lost].map(move);
     const found = matchOwn(waiting, own, kept.map((r) => `${r.transactionId}:${byId.get(r.accountId)?.walletId}`));
+    // Lo que apuntaste sumado: varias compras del mismo sitio en un solo apunte.
+    const taken = new Set([...kept.map((r) => r.transactionId!), ...found.values()]);
+    const sums = matchSums(waiting.filter((m) => !found.has(m.id)), own.filter((o) => !taken.has(o.id)));
+    for (const [id, transactionId] of sums) { found.set(id, transactionId); taken.add(transactionId); }
     const changes = [
       ...[...found].map(([id, transactionId]) => this.prisma.bankMovement.update({ where: { id }, data: { status: 'matched', transactionId } })),
       ...lost.filter((r) => !found.has(r.id)).map((r) => this.prisma.bankMovement.update({ where: { id: r.id }, data: { status: 'pending', transactionId: null } })),
@@ -307,6 +313,8 @@ export class BankService {
 
     const left = waiting.filter((m) => !found.has(m.id)).sort((a, b) => b.date.getTime() - a.date.getTime() || b.id - a.id);
     const pairs = pairTransfers(left);
+    const paired = new Set(left.filter((m) => pairs.has(m.id)).map((m) => m.id));
+    const likely = likelyOwn(left.filter((m) => !paired.has(m.id)), own.filter((o) => !taken.has(o.id)));
     const learned = kept.map((r) => ({ type: r.type, text: r.text, categoryId: ownById.get(r.transactionId!)!.categoryId, subcategoryId: ownById.get(r.transactionId!)!.subcategoryId }));
     const seen = new Set(rows.filter((r) => r.seenAt).map((r) => r.id));
     const wallets = new Map(left.map((m) => [m.id, m.walletId]));
@@ -320,18 +328,28 @@ export class BankService {
     const gone = pairTransfers(removed.map(move));
     return {
       unlinked,
-      dismissed: removed.filter((r) => !(r.type === 'income' && gone.has(r.id))).slice(0, 20).map((r) => ({ id: r.id, also: gone.get(r.id) ?? null, type: gone.has(r.id) ? 'transfer' : r.type, amount: Number(r.amount), currency: r.currency, date: ymd(r.date), title: titleOf(r.text) })),
+      dismissed: removed.filter((r) => !(r.type === 'income' && gone.has(r.id))).slice(0, 100).map((r) => ({ id: r.id, also: gone.get(r.id) ?? null, type: gone.has(r.id) ? 'transfer' : r.type, amount: Number(r.amount), currency: r.currency, date: ymd(r.date), title: titleOf(r.text) })),
       proposals: left
         // Un traspaso entre tus cuentas sale una vez, por el lado del que sale el dinero.
         .filter((m) => !(m.type === 'income' && pairs.has(m.id)))
         .map((m) => {
           const other = pairs.get(m.id);
-          const base = { id: m.id, amount: m.amount, currency: byId.get(accountOf.get(m.id)!)!.currency, date: ymd(m.date), title: titleOf(m.text), text: m.text, seen: seen.has(m.id), bank: byId.get(accountOf.get(m.id)!)!.connection.bank };
+          const hint = likely.get(m.id);
+          // La pista de que ya está: qué apunte es y con qué otros movimientos del banco va.
+          const already = hint ? { kind: hint.kind, with: hint.with, entries: hint.own.map((id) => { const o = ownById.get(id)!; return { id, type: o.type, amount: o.amount, date: o.date, description: o.description, categoryId: o.categoryId, walletId: o.walletId }; }) } : null;
+          const base = { already, id: m.id, amount: m.amount, currency: byId.get(accountOf.get(m.id)!)!.currency, date: ymd(m.date), title: titleOf(m.text), text: m.text, seen: seen.has(m.id), bank: byId.get(accountOf.get(m.id)!)!.connection.bank };
           if (other) return { ...base, also: other, type: 'transfer', fromWalletId: m.walletId, toWalletId: wallets.get(other) ?? null, walletId: null, categoryId: null, subcategoryId: null };
           const category = suggestCategory(m, own, learned);
           return { ...base, also: null, type: m.type, walletId: m.walletId, fromWalletId: null, toWalletId: null, categoryId: category?.categoryId ?? null, subcategoryId: category?.subcategoryId ?? null };
         }),
     };
+  }
+
+  /** Lo mismo con muchas a la vez. */
+  async markMany(userId: number, ids: number[], status: 'dismissed' | 'pending') {
+    await this.open(userId);
+    const { count } = await this.prisma.bankMovement.updateMany({ where: { id: { in: ids }, account: { userId }, status: { in: ['pending', 'dismissed'] } }, data: { status, seenAt: new Date() } });
+    return { count, status };
   }
 
   /** Quita o recupera una propuesta. En un traspaso, `also` es la otra mitad. */

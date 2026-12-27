@@ -3,7 +3,7 @@ import { Public } from '../../../common/decorators/public.decorator';
 import { User } from '../../../common/decorators/user.decorator';
 import { VidaIntegrationGuard } from '../vida/vida-integration.guard';
 import { VidaIntegrationService } from '../vida/vida-integration.service';
-import { BankConnectDto, BankProposalDto, BankWalletDto } from './bank.dto';
+import { BankConnectDto, BankProposalDto, BankProposalsDto, BankWalletDto } from './bank.dto';
 import { BankService } from './bank.service';
 
 /** Bancos en solo lectura, para la app de Finexa. No hay ninguna ruta que cree movimientos ni que ordene pagos. */
@@ -22,6 +22,7 @@ export class BankController {
   @Post('connect') connect(@User('id') u: number, @Body() dto: BankConnectDto) { return this.service.connect(u, dto.bank, dto.country); }
   @Post('sync') sync(@User('id') u: number) { return this.service.sync(u, true); }
   @Patch('accounts/:id') wallet(@User('id') u: number, @Param('id', ParseIntPipe) id: number, @Body() dto: BankWalletDto) { return this.service.setWallet(u, id, dto.walletId ?? null); }
+  @Patch('proposals') markMany(@User('id') u: number, @Body() dto: BankProposalsDto) { return this.service.markMany(u, dto.ids, dto.status); }
   @Patch('proposals/:id') mark(@User('id') u: number, @Param('id', ParseIntPipe) id: number, @Body() dto: BankProposalDto) { return this.service.mark(u, id, dto.status, dto.also); }
   @Delete('connections/:id') disconnect(@User('id') u: number, @Param('id', ParseIntPipe) id: number) { return this.service.disconnect(u, id); }
 }
