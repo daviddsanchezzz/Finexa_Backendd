@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { BankConfig, readBankConfig, seal, unseal } from './bank.config';
-import { likelyOwn, matchOwn, matchSums, MATCH_DAYS, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
+import { hasTime, likelyOwn, localDay, matchOwn, matchSums, MATCH_DAYS, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
 import { BankApiError, EnableBankingClient } from './enable-banking.client';
 
 const DAY = 86_400_000;
@@ -268,11 +268,18 @@ export class BankService {
   private async readAccount(config: BankConfig, account: { id: number; uid: string; currency: string; readUntil: Date | null }) {
     const started = new Date();
     const uid = unseal(account.uid, config.dataKey);
-    const from = account.readUntil ? new Date(account.readUntil.getTime() - OVERLAP_DAYS * DAY) : new Date(started.getTime() - FIRST_DAYS * DAY);
+    const since = account.readUntil ? account.readUntil.getTime() - OVERLAP_DAYS * DAY : started.getTime() - FIRST_DAYS * DAY;
+    // Lo que sigue en la lista sin hora se vuelve a pedir, por si ahora se puede saber.
+    const waiting = await this.prisma.bankMovement.findMany({ where: { accountId: account.id, status: 'pending', date: { gte: new Date(started.getTime() - (FIRST_DAYS + 5) * DAY) } }, select: { id: true, key: true, date: true } });
+    const timeless = waiting.filter((m) => !hasTime(m.date));
+    const from = new Date(Math.min(since, ...timeless.map((m) => m.date.getTime() - DAY)));
     const moves = readTransactions(await this.api.transactions(config, uid, ymd(from))).filter((m) => m.currency === account.currency);
     const balance = pickBalance(await this.api.balances(config, uid), account.currency);
+    const exact = new Map(moves.filter((m) => m.at).map((m) => [m.key, m.at!]));
+    if (moves.length) this.logger.log(`Cuenta ${account.id}: ${moves.length} movimientos leídos, ${exact.size} con hora`);
     await this.prisma.$transaction([
-      this.prisma.bankMovement.createMany({ data: moves.map((m) => ({ ...m, accountId: account.id, date: new Date(`${m.date}T12:00:00Z`) })), skipDuplicates: true }),
+      ...timeless.filter((m) => exact.has(m.key)).map((m) => this.prisma.bankMovement.update({ where: { id: m.id }, data: { date: exact.get(m.key)! } })),
+      this.prisma.bankMovement.createMany({ data: moves.map(({ at, ...m }) => ({ ...m, accountId: account.id, date: at ?? new Date(`${m.date}T12:00:00Z`) })), skipDuplicates: true }),
       this.prisma.bankAccount.update({ where: { id: account.id }, data: { readUntil: started, ...(balance === null ? {} : { balance, balanceAt: started }) } }),
     ]);
   }
@@ -328,7 +335,7 @@ export class BankService {
     const gone = pairTransfers(removed.map(move));
     return {
       unlinked,
-      dismissed: removed.filter((r) => !(r.type === 'income' && gone.has(r.id))).slice(0, 100).map((r) => ({ id: r.id, also: gone.get(r.id) ?? null, type: gone.has(r.id) ? 'transfer' : r.type, amount: Number(r.amount), currency: r.currency, date: ymd(r.date), title: titleOf(r.text) })),
+      dismissed: removed.filter((r) => !(r.type === 'income' && gone.has(r.id))).slice(0, 100).map((r) => ({ id: r.id, also: gone.get(r.id) ?? null, type: gone.has(r.id) ? 'transfer' : r.type, amount: Number(r.amount), currency: r.currency, date: localDay(r.date), title: titleOf(r.text) })),
       proposals: left
         // Un traspaso entre tus cuentas sale una vez, por el lado del que sale el dinero.
         .filter((m) => !(m.type === 'income' && pairs.has(m.id)))
@@ -337,7 +344,7 @@ export class BankService {
           const hint = likely.get(m.id);
           // La pista de que ya está: qué apunte es y con qué otros movimientos del banco va.
           const already = hint ? { kind: hint.kind, with: hint.with, entries: hint.own.map((id) => { const o = ownById.get(id)!; return { id, type: o.type, amount: o.amount, date: o.date, description: o.description, categoryId: o.categoryId, walletId: o.walletId }; }) } : null;
-          const base = { already, id: m.id, amount: m.amount, currency: byId.get(accountOf.get(m.id)!)!.currency, date: ymd(m.date), title: titleOf(m.text), text: m.text, seen: seen.has(m.id), bank: byId.get(accountOf.get(m.id)!)!.connection.bank };
+          const base = { already, id: m.id, amount: m.amount, currency: byId.get(accountOf.get(m.id)!)!.currency, date: localDay(m.date), at: hasTime(m.date) ? m.date.toISOString() : null, title: titleOf(m.text), text: m.text, seen: seen.has(m.id), bank: byId.get(accountOf.get(m.id)!)!.connection.bank };
           if (other) return { ...base, also: other, type: 'transfer', fromWalletId: m.walletId, toWalletId: wallets.get(other) ?? null, walletId: null, categoryId: null, subcategoryId: null };
           const category = suggestCategory(m, own, learned);
           return { ...base, also: null, type: m.type, walletId: m.walletId, fromWalletId: null, toWalletId: null, categoryId: category?.categoryId ?? null, subcategoryId: category?.subcategoryId ?? null };

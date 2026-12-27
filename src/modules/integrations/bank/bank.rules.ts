@@ -4,7 +4,7 @@ import { EbBalance, EbTransaction } from './enable-banking.client';
 const DAY = 86_400_000;
 export const MATCH_DAYS = 4;
 
-export interface CleanMovement { key: string; type: 'income' | 'expense'; amount: number; currency: string; date: string; text: string }
+export interface CleanMovement { key: string; type: 'income' | 'expense'; amount: number; currency: string; date: string; at: Date | null; text: string }
 export interface OwnMovement {
   id: number; type: string; amount: number; date: Date; description: string | null;
   walletId: number | null; fromWalletId: number | null; toWalletId: number | null;
@@ -21,6 +21,27 @@ export function cleanText(parts: (string | null | undefined)[]): string {
     .replace(/\s{2,}/g, ' ')
     .replace(/^[\s·]+|[\s·]+$/g, '')
     .slice(0, 160);
+}
+
+const madridDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' });
+export const localDay = (d: Date) => madridDay.format(d);
+/** Sin hora del banco se guarda a las 12:00 en punto. */
+export const hasTime = (d: Date) => d.getTime() % DAY !== DAY / 2;
+
+/**
+ * La banca abierta solo da el día. Los identificadores propios de Revolut (UUID de versión «a») empiezan por el segundo
+ * en que se creó el movimiento. No está documentado, así que solo vale si cae en uno de los días que da el banco, con uno de margen.
+ */
+export function exactTime(t: EbTransaction): Date | null {
+  const days = [t.transaction_date, t.booking_date, t.value_date].filter((d): d is string => Boolean(d)).map((d) => Date.parse(`${d.slice(0, 10)}T12:00:00Z`));
+  for (const ref of [t.entry_reference, t.transaction_id, t.reference_number]) {
+    const hex = /^([0-9a-f]{8})-?[0-9a-f]{4}-?a[0-9a-f]{3}-?[0-9a-f]{4}-?[0-9a-f]{12}(?![0-9a-f])/i.exec(ref ?? '')?.[1];
+    if (!hex) continue;
+    const at = new Date(parseInt(hex, 16) * 1000);
+    const noon = Date.parse(`${localDay(at)}T12:00:00Z`);
+    if (days.some((d) => Math.abs(d - noon) <= DAY)) return at;
+  }
+  return null;
 }
 
 /** Solo lo ya contabilizado: un cargo pendiente puede cambiar o desaparecer. */
@@ -41,7 +62,7 @@ export function readTransactions(list: EbTransaction[]): CleanMovement[] {
     const n = seen.get(base) ?? 0;
     if (!t.entry_reference) seen.set(base, n + 1);
     const key = createHash('sha256').update(`${base}|${n}`).digest('hex');
-    out.set(key, { key, type, amount: Math.round(amount * 100) / 100, currency: t.transaction_amount.currency, date: date.slice(0, 10), text });
+    out.set(key, { key, type, amount: Math.round(amount * 100) / 100, currency: t.transaction_amount.currency, date: date.slice(0, 10), at: exactTime(t), text });
   }
   return [...out.values()];
 }

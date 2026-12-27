@@ -1,4 +1,4 @@
-import { cleanText, likelyOwn, matchOwn, matchSums, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
+import { cleanText, exactTime, hasTime, localDay, likelyOwn, matchOwn, matchSums, OwnMovement, pairTransfers, pickBalance, readTransactions, suggestCategory, titleOf } from './bank.rules';
 
 const tx = (x: any = {}) => ({ transaction_amount: { amount: '12.50', currency: 'EUR' }, credit_debit_indicator: 'DBIT', status: 'BOOK', booking_date: '2026-03-10', creditor: { name: 'Super Muestra' }, ...x });
 const own = (x: Partial<OwnMovement> = {}): OwnMovement => ({ id: 1, type: 'expense', amount: 12.5, date: new Date('2026-03-10T10:00:00Z'), description: 'Super', walletId: 1, fromWalletId: null, toWalletId: null, categoryId: 7, subcategoryId: null, ...x });
@@ -72,5 +72,17 @@ describe('reglas del banco', () => {
     expect(kind([bank()], [own({ amount: 14 })])).toBeUndefined();
     // Un apunte no puede explicar dos movimientos.
     expect(likelyOwn([bank(), bank({ id: 101 })], [own({ walletId: 2 })]).size).toBe(1);
+  });
+  it('saca la hora del identificador de Revolut solo si cuadra con el día del banco', () => {
+    const id = (iso: string, v = 'a') => `${Math.floor(Date.parse(iso) / 1000).toString(16)}-2e74-${v}06d-ab61-0123456789ab`;
+    const at = exactTime(tx({ entry_reference: id('2026-03-09T23:30:05Z') }));
+    expect(at?.toISOString()).toBe('2026-03-09T23:30:05.000Z');
+    expect(localDay(at!)).toBe('2026-03-10');
+    expect(exactTime(tx({ entry_reference: id('2026-03-04T10:00:00Z') }))).toBeNull();
+    expect(exactTime(tx({ entry_reference: id('2026-03-10T10:00:00Z', '4') }))).toBeNull();
+    expect(exactTime(tx({ entry_reference: '5561990681' }))).toBeNull();
+    expect(exactTime(tx({ transaction_id: id('2026-03-10T10:00:00Z') }))).not.toBeNull();
+    expect(hasTime(new Date('2026-03-10T12:00:00Z'))).toBe(false);
+    expect(readTransactions([tx({ entry_reference: id('2026-03-10T10:00:00Z') })])[0]).toMatchObject({ date: '2026-03-10', at: new Date('2026-03-10T10:00:00Z') });
   });
 });

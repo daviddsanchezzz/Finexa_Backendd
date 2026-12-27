@@ -36,6 +36,8 @@ export interface EbAccount {
 }
 export interface EbTransaction {
   entry_reference?: string | null;
+  transaction_id?: string | null;
+  reference_number?: string | null;
   transaction_amount: { amount: string; currency: string };
   credit_debit_indicator: string;
   status?: string;
