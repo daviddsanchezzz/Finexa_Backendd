@@ -10,7 +10,7 @@ const BASE_URL = "https://finexabackendd-production.up.railway.app";
 const OPEN_URL = "https://finexa-frontend.vercel.app"; // lo que abre el widget al tocarlo
 const TOKEN_KEY = "finexa_widget_token"; // el mismo que "Finexa mes"
 const CACHE_FILE = "finexa-inversiones-cache.json";
-const REFRESH_MINUTES = 30;
+const REFRESH_MINUTES = 60;
 
 // ── Paleta (la de la app, sobre el azul de marca) ───────────────────────────
 const white = (a = 1) => new Color("#FFFFFF", a);
@@ -47,9 +47,15 @@ const pct = (n, dec = 1) => {
   const s = Math.abs(Number(n)).toLocaleString("es-ES", { minimumFractionDigits: dec, maximumFractionDigits: dec });
   return (n > 0 ? "+" : n < 0 ? "−" : "") + s + "%";
 };
+// Hora absoluta de la última carga: un widget de iOS es una imagen congelada, y un texto
+// relativo ("ahora") se queda fijo aunque la imagen tenga horas. Con la hora se ve si está al día.
 const ageText = (iso) => {
-  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  return min < 2 ? "ahora" : min < 90 ? `hace ${min} min` : `hace ${Math.round(min / 60)} h`;
+  const t = new Date(iso);
+  const hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  const n = new Date();
+  if (t.toDateString() === n.toDateString()) return `act. ${hm}`;
+  const mon = t.toLocaleDateString("es-ES", { month: "short" }).replace(".", "");
+  return `act. ${t.getDate()} ${mon} ${hm}`;
 };
 // "Hoy" si la última valoración es de hoy; si no, "Ayer" (los fondos publican su precio a la mañana siguiente).
 const dayLabel = (dateStr) => {
@@ -146,13 +152,13 @@ function moreTile(parent, n, width, height) {
 // Recuadro de un activo, coloreado según su variación del día. Tres variantes:
 //  - "compact" (mediano, 4-6 activos): nombre, variación del día y la del mes.
 //  - "tall" (mediano, hasta 3 activos): lo mismo, con cifras grandes.
-//  - "full" (grande): nombre y valor, el resultado del MES en grande (€ y %), el del día debajo en pequeño, y una barra con su
-//    peso en la cartera. El color sigue al resultado del mes.
-// ctx: { dLabel: "ayer"|"hoy", cur, totalValue }
+//  - "full" (grande): nombre y valor, el resultado del MES en grande (€ y %) y el del día debajo en pequeño.
+//    El color sigue al resultado del mes.
+// ctx: { dLabel: "ayer"|"hoy", cur }
 function tile(parent, a, width, height, kind, ctx) {
   const t = parent.addStack();
   t.layoutVertically();
-  t.setPadding(kind === "full" ? 6 : 4, kind === "full" ? 8 : 7, kind === "full" ? 6 : 4, kind === "full" ? 8 : 7);
+  t.setPadding(kind === "full" ? 5 : 4, kind === "full" ? 9 : 7, kind === "full" ? 5 : 4, kind === "full" ? 9 : 7);
   t.size = new Size(width, height);
   t.cornerRadius = kind === "full" ? 13 : 11;
   const dayPct = a.day && a.day.returnPct != null ? a.day.returnPct : null;
@@ -170,25 +176,12 @@ function tile(parent, a, width, height, kind, ctx) {
     const mon = t.addStack();
     mon.layoutHorizontally();
     mon.bottomAlignContent();
-    text(mon, signed(a.month.profit, ctx.cur), 16, C.text, "bold", { minScale: 0.6 });
+    text(mon, signed(a.month.profit, ctx.cur), 21, C.text, "bold", { minScale: 0.6 });
     mon.addSpacer(5);
-    text(mon, monthTxt, 10.5, white(0.88), "semibold", { minScale: 0.7 });
+    text(mon, monthTxt, 11.5, white(0.9), "semibold", { minScale: 0.7 });
     mon.addSpacer(3);
     text(mon, "mes", 8.5, white(0.66), "medium");
     text(t, a.day ? `${ctx.dLabel} ${signed(a.day.profit, ctx.cur)} · ${dayTxt}` : `${ctx.dLabel}: sin dato`, 9.5, white(0.84), "medium", { minScale: 0.65 });
-    t.addSpacer();
-    // Peso del activo en la cartera (la barra va abajo)
-    const barW = width - 16;
-    const track = t.addStack();
-    track.layoutHorizontally();
-    track.size = new Size(barW, 3);
-    track.cornerRadius = 1.5;
-    track.backgroundColor = white(0.2);
-    const share = ctx.totalValue > 0 ? Math.min(Math.max(a.value / ctx.totalValue, 0), 1) : 0;
-    const fill = track.addStack();
-    fill.size = new Size(Math.max(3, share * barW), 3);
-    fill.cornerRadius = 1.5;
-    fill.backgroundColor = white(0.7);
   } else if (kind === "tall") {
     text(t, assetName(a), 12, white(0.9), "semibold", { minScale: 0.7 });
     t.addSpacer();
@@ -338,7 +331,7 @@ function buildWidget(res, family) {
 
   // ── Mediano: valor y totales arriba, y un "mapa de calor" con un recuadro por activo ──
   const hdr = { total, monthT, dayT, dLabel, cur, footer };
-  const ctx = { dLabel: dLabel.toLowerCase(), cur, totalValue: Number(total.value) || 0 };
+  const ctx = { dLabel: dLabel.toLowerCase(), cur };
   const gap = 6;
   const full = 312; // ancho conservador (cabe en todos los iPhone recientes); las filas van centradas
   if (family === "medium") {
@@ -360,10 +353,10 @@ function buildWidget(res, family) {
   // ── Grande: la misma cabecera y una cuadrícula de 2 columnas con hasta 8 activos (valor, día, mes y peso) ──
   w.setPadding(12, 14, 12, 14);
   portfolioHeader(w, hdr, true);
-  w.addSpacer(8);
+  w.addSpacer(6);
   const list = assets.length > 8 ? [...assets.slice(0, 7), { more: assets.length - 7 }] : assets;
   const rows = Math.ceil(list.length / 2);
-  const th = Math.max(62, Math.min(84, Math.floor((262 - (rows - 1) * gap) / rows)));
+  const th = Math.max(63, Math.min(84, Math.floor((262 - (rows - 1) * gap) / rows)));
   tileRows(w, list, 2, (full - gap) / 2, th, gap, "full", ctx);
   return w;
 }

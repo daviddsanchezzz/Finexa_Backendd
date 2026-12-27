@@ -1277,6 +1277,7 @@ model InvestmentAsset {
   metadataUrl   String?
 
   initialInvested   Float                        @default(0) // 👈 NUEVO (antes de usar la app)
+  initialIsExternal Boolean                      @default(false) // lo aportado previamente lo puso un tercero (p. ej. la empresa)
   operations        InvestmentOperation[]
   metadata          AssetMetadata?
   targetAllocations InvestmentTargetAllocation[]
@@ -1405,6 +1406,9 @@ model InvestmentOperation {
   // Link opcional a Transaction (para ventas/aportes con movimiento de wallet)
   transactionId Int?         @unique
   transaction   Transaction? @relation(fields: [transactionId], references: [id])
+
+  // Aportación externa: el dinero lo pone un tercero (p. ej. la empresa), sin transacción ni cuenta de origen.
+  isExternal Boolean @default(false)
 
   swapGroupId String?
 

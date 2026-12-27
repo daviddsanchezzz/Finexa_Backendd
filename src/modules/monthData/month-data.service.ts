@@ -267,7 +267,7 @@ async calculateFinalBalance(
   // El saldo de las carteras es el de AHORA, no el de fin de mes. Se descuenta lo que ha cambiado desde entonces:
   //  1) ingresos y gastos apuntados desde el fin de mes (p. ej. una nómina a las 01:00 del día 1). Las transferencias
   //     suman 0 en el total y las plantillas recurrentes no tocan saldos.
-  //  2) el resultado de mercado de las inversiones desde el fin de mes: los precios de los fondos se publican a la
+  //  2) el resultado de mercado de las inversiones (y las aportaciones externas) desde el fin de mes: los precios de los fondos se publican a la
   //     mañana siguiente y se guardan con la fecha de ayer (o del último día hábil), así que llegan después y suben
   //     la cartera sin que haya ningún movimiento. Así el cierre es siempre el saldo a fecha de fin de mes, se calcule
   //     el día 1 o el 5.
@@ -292,12 +292,12 @@ async calculateFinalBalance(
   return (wallets._sum.balance ?? 0) - ((income._sum.amount ?? 0) - (expense._sum.amount ?? 0)) - marketAfterEnd;
 }
 
-/** Resultado de mercado de las inversiones desde el primer día del mes siguiente (00:00 UTC); 0 si no se puede calcular. */
+/** Resultado de mercado y aportaciones externas de las inversiones desde el primer día del mes siguiente (00:00 UTC); 0 si no se puede calcular. */
 private async marketResultAfter(userId: number, end: Date): Promise<number> {
   try {
     const local = DateTime.fromJSDate(end, { zone: APP_TIMEZONE });
     const from = new Date(Date.UTC(local.year, local.month - 1, local.day));
-    return await this.investments.getProfitSince(userId, from);
+    return await this.investments.getNonCashChangeSince(userId, from);
   } catch (e: any) {
     this.logger.warn(`No se pudo calcular el resultado de inversiones posterior al cierre (user=${userId}): ${e?.message ?? e}`);
     return 0;
