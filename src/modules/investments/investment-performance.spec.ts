@@ -374,3 +374,25 @@ describe('calculateAssetPeriodReturns · día', () => {
     expect(r.day).toBeNull();
   });
 });
+
+describe('aportaciones externas', () => {
+  const ops = [
+    { ...operation(1, 'buy', '2025-01-05T09:00:00.000Z', 100), isExternal: true },
+    operation(2, 'buy', '2025-01-06T09:00:00.000Z', 40),
+  ];
+  const vals = [valuation(1, '2025-01-09T18:00:00.000Z', 154)];
+
+  test('cuentan como capital aportado y se devuelven aparte', () => {
+    const { points } = series([asset()], ops, vals);
+    const m = calculatePeriodPerformance(points, d('2025-01-01T00:00:00Z'), d('2025-02-01T00:00:00Z'));
+    expect(m.cashflowNet).toBeCloseTo(140);
+    expect(m.externalContributions).toBeCloseTo(100);
+    expect(m.profit).toBeCloseTo(14);
+    expect(m.returnPct).toBeCloseTo(0.1);
+  });
+
+  test('lo aportado previamente por un tercero también se separa', () => {
+    const { points } = series([{ ...asset(1, 100), initialIsExternal: true }], [], []);
+    expect(points.reduce((sum, p) => sum + p.thirdPartyFlow, 0)).toBeCloseTo(100);
+  });
+});

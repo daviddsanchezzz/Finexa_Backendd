@@ -1,4 +1,4 @@
-import { IsEnum, IsNumber, IsOptional, IsString, MaxLength, Min} from 'class-validator';
+import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, MaxLength, Min} from 'class-validator';
 
 export enum InvestmentAssetType {
   crypto = 'crypto',
@@ -43,6 +43,11 @@ export class CreateInvestmentAssetDto {
   @IsNumber()
   @Min(0)
   initialInvested?: number;
+
+  // Lo aportado previamente lo puso un tercero (p. ej. la empresa).
+  @IsOptional()
+  @IsBoolean()
+  initialIsExternal?: boolean;
 
 
   @IsOptional()
