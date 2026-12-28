@@ -13,7 +13,7 @@ const build = (tx: any = { id: 9, investmentAssetId: null, source: 'user', baseA
   const transactions: any = { create: jest.fn().mockResolvedValue({ id: 50 }), update: jest.fn(), remove: jest.fn() };
   const monthData: any = { findAll: jest.fn().mockResolvedValue([{ year: 2026, month: 0, income: 10, expense: 4, finalBalance: 100.456 }]) };
   const points = Array.from({ length: 10 }, (_, i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}`, totalCurrentValue: i, netContributions: 1 }));
-  const service = new VidaMoneyService(prisma, { resolveUserId: async () => 5 } as any, { getPortfolioTimeline: async () => ({ points }) } as any, monthData, transactions);
+  const service = new VidaMoneyService(prisma, { resolveUserId: async () => 5 } as any, { getPortfolioTimeline: async () => ({ points }), listMonthlySnapshots: async () => [{ monthStart: new Date('2026-01-01T00:00:00Z'), profit: 4.276, externalContributions: 50 }, { monthStart: new Date('2026-02-01T00:00:00Z'), profit: null }] } as any, monthData, transactions);
   return { service, prisma, transactions };
 };
 const expense: any = { type: 'expense', amount: 12.5, date: '2026-01-02T10:00:00Z', walletId: 1, categoryId: 7, subcategoryId: 70, description: ' Cena ' };
@@ -23,6 +23,8 @@ describe('VidaMoneyService', () => {
     const h = await build().service.history();
     expect(h.closes[0]).toEqual({ month: '2026-01', income: 10, expenses: 4, worth: 100.46 });
     expect(h.portfolio.map((p) => p.day)).toEqual(['2026-01-03', '2026-01-10']);
+    expect(h.results[0]).toEqual({ month: '2026-01', profit: 4.28, external: 50 });
+    expect(h.results[1].month).toBe('2026-02');
   });
   it('apunta con el servicio de Finexa y para su usuario', async () => {
     const { service, transactions } = build();

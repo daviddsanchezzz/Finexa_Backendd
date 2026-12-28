@@ -24,12 +24,13 @@ export class VidaMoneyService {
     private readonly transactions: TransactionsService,
   ) {}
 
-  /** Cierres de mes y evolución de la cartera (un punto por semana y el último). */
+  /** Cierres de mes, resultado de las inversiones de cada mes y evolución de la cartera (un punto por semana y el último). */
   async history() {
     const userId = await this.vida.resolveUserId();
-    const [closes, timeline] = await Promise.all([
+    const [closes, timeline, snapshots] = await Promise.all([
       this.monthData.findAll(userId),
       this.investments.getPortfolioTimeline(userId, null),
+      this.investments.listMonthlySnapshots(userId, {}),
     ]);
     const points = timeline.points;
     return {
@@ -38,6 +39,12 @@ export class VidaMoneyService {
         income: num(c.income),
         expenses: num(c.expense),
         worth: num(c.finalBalance),
+      })),
+      // Los mismos cierres que usa la app para «Rentabilidad» y para calcular el patrimonio de un mes sin saldo guardado.
+      results: snapshots.map((x: any) => ({
+        month: new Date(x.monthStart).toISOString().slice(0, 7),
+        profit: num(x.profit),
+        external: num(x.externalContributions),
       })),
       portfolio: points
         .filter((_, i) => (points.length - 1 - i) % 7 === 0)
