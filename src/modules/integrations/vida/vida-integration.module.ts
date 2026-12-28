@@ -12,13 +12,14 @@ import { VidaIntegrationService } from './vida-integration.service';
 import { VidaTripsController } from './vida-trips.controller';
 import { VidaMoneyController } from './vida-money.controller';
 import { VidaMoneyService } from './vida-money.service';
+import { VidaPortfolioService } from './vida-portfolio.service';
 import { TransactionsModule } from '../../transactions/transactions.module';
 import { McpModule } from '../mcp/mcp.module';
 
 @Module({
   imports: [PrismaModule, DashboardModule, InvestmentsModule, BudgetsModule, GoalsModule, DebtsModule, MonthDataModule, TransactionsModule, McpModule],
   controllers: [VidaIntegrationController, VidaTripsController, VidaMoneyController],
-  providers: [VidaIntegrationService, VidaMoneyService, VidaIntegrationGuard],
+  providers: [VidaIntegrationService, VidaMoneyService, VidaPortfolioService, VidaIntegrationGuard],
   exports: [VidaIntegrationService],
 })
 export class VidaIntegrationModule {}
