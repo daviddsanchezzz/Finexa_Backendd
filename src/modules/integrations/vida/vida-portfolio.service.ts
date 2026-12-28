@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { InvestmentExposureService } from '../../investments/investment-exposure.service';
 import { InvestmentsService } from '../../investments/investments.service';
 import { UpsertInvestmentTargetsDto } from '../../investments/dto/upsert-investment-targets.dto';
@@ -16,6 +17,7 @@ const OPERATIONS = 400;
 @Injectable()
 export class VidaPortfolioService {
   constructor(
+    private readonly prisma: PrismaService,
     private readonly vida: VidaIntegrationService,
     private readonly investments: InvestmentsService,
     private readonly exposure: InvestmentExposureService,
@@ -25,16 +27,15 @@ export class VidaPortfolioService {
     const userId = await this.vida.resolveUserId();
     const [summary, timeline, operations, exposure, targets, archived] = await Promise.all([
       this.investments.getSummary(userId),
-      this.investments.getPortfolioTimeline(userId, null),
+      this.investments.getPortfolioAndAssetSeries(userId),
       this.investments.listOperations(userId, undefined, true),
       this.exposure.getExposure(userId),
       this.exposure.listInvestmentTargets(userId),
       this.investments.listArchivedAssets(userId),
     ]);
     const live = summary.assets as any[];
-    const [series, compositions, closed] = await Promise.all([
-      Promise.all(live.map((a) => this.investments.getAssetSeries(userId, a.id))),
-      Promise.all(live.map((a) => this.exposure.getComposition(userId, a.id).catch(() => null))),
+    const [holdings, closed] = await Promise.all([
+      this.holdingsOf(live.map((a) => a.id)),
       Promise.all(archived.map((a) => this.investments.getAssetSummary(userId, a.id))),
     ]);
     const names = new Set([...live, ...archived].map((a) => a.id));
@@ -57,10 +58,9 @@ export class VidaPortfolioService {
         profit: round(m.profit),
         returnPct: m.returnPct == null ? null : round(m.returnPct),
       })),
-      assets: live.map((a, i) => {
+      assets: live.map((a) => {
         // Las series van en la moneda del activo; aquí todo sale en la moneda base, como el resumen.
         const rate = a.currentValue ? Number(a.currentValueBase ?? a.currentValue) / Number(a.currentValue) : 1;
-        const c: any = compositions[i];
         return {
           id: a.id,
           quantity: round(a.quantity, 8),
@@ -71,8 +71,8 @@ export class VidaPortfolioService {
           monthProfit: round(a.monthProfit * rate),
           ytdProfit: round(a.ytdProfit * rate),
           valuedAt: day(a.lastValuationDate),
-          series: thinPoints(series[i]).map((p) => ({ day: p.date, value: round(p.value * rate), put: round(p.invested * rate), twr: round(p.returnPct, 5) })),
-          holdings: ((c?.holdings ?? []) as any[]).slice(0, 10).map((h) => ({ name: h.name, pct: round(h.weight ?? h.pct) })),
+          series: thinPoints(timeline.assets.get(a.id) ?? []).map((p) => ({ day: p.date, value: round(p.equity * rate), put: round(p.netContributions * rate), twr: round(p.twr, 5) })),
+          holdings: holdings.get(a.id) ?? [],
         };
       }),
       closed: closed.map((a) => ({ id: a.id, name: a.abbreviation || a.name, put: round(a.totalContributed), got: round(a.totalWithdrawn), pnl: round(a.pnl), currency: a.currency })),
@@ -99,6 +99,22 @@ export class VidaPortfolioService {
       },
       targets: { sum: round(targets.targetSumPct), items: targets.items.map((t) => ({ id: t.assetId, pct: round(t.targetPct) })) },
     };
+  }
+
+  /** Las mayores posiciones de cada fondo, todas de una vez. Las antiguas solo están en los metadatos. */
+  private async holdingsOf(ids: number[]) {
+    const [rows, metas] = await Promise.all([
+      this.prisma.investmentAssetHolding.findMany({ where: { assetId: { in: ids } }, orderBy: { sortOrder: 'asc' } }),
+      this.prisma.assetMetadata.findMany({ where: { assetId: { in: ids } }, select: { assetId: true, topHoldingsJson: true } }),
+    ]);
+    return new Map(
+      ids.map((id) => {
+        const own: any[] = rows.filter((r) => r.assetId === id);
+        const old = metas.find((m) => m.assetId === id)?.topHoldingsJson;
+        const list = own.length ? own : Array.isArray(old) ? (old as any[]) : [];
+        return [id, list.slice(0, 10).map((h) => ({ name: String(h.name), pct: round(h.weight) }))] as const;
+      }),
+    );
   }
 
   async setTargets(dto: UpsertInvestmentTargetsDto) {

@@ -37,27 +37,28 @@ describe('cartera para miVida', () => {
   });
 
   it('junta la cartera, pasa las series a la moneda base y no enseña datos de más', async () => {
-    const series = points.map((p) => ({ date: p.date, value: p.equity, invested: p.netContributions, returnPct: p.twr }));
     const investments: any = {
       getSummary: async () => ({ asOf: 'x', assets: [{ id: 1, currentValue: 1500, currentValueBase: 3000, quantity: 2, externalContributed: 0, totalWithdrawn: 0, dayProfit: null, monthProfit: 10, ytdProfit: -5, lastValuationDate: at('2026-02-28') }] }),
-      getPortfolioTimeline: async () => ({ points }),
+      getPortfolioAndAssetSeries: async () => ({ points, assets: new Map([[1, points]]) }),
       listOperations: async () => [
         { id: 1, userId: 5, assetId: 1, type: 'buy', date: at('2026-01-10'), amount: 1000, quantity: null, fee: 0, isExternal: false, swapGroupId: null, asset: { name: 'Fondo', abbreviation: 'F', currency: 'EUR' }, transaction: { description: 'privado' } },
         { id: 2, assetId: 77, type: 'buy', date: at('2026-01-10'), amount: 1, asset: { name: 'Borrado', currency: 'EUR' } },
       ],
       listArchivedAssets: async () => [{ id: 3 }],
-      getAssetSeries: async () => series,
       getAssetSummary: async () => ({ id: 3, name: 'Vendido', abbreviation: null, totalContributed: 100, totalWithdrawn: 130, pnl: 30, currency: 'EUR' }),
+    };
+    const prisma: any = {
+      investmentAssetHolding: { findMany: async () => [] },
+      assetMetadata: { findMany: async () => [{ assetId: 1, topHoldingsJson: [{ name: 'Empresa', weight: 4.567 }] }] },
     };
     const exposure: any = {
       getExposure: async () => ({ countries: [{ name: 'Japan', value: 1, percentage: 12.345 }], sectors: [], indirectHoldings: [] }),
       listInvestmentTargets: async () => ({ targetSumPct: 100, items: [{ assetId: 1, targetPct: 100 }] }),
-      getComposition: async () => { throw new Error('sin composición'); },
       upsertInvestmentTargets: jest.fn().mockResolvedValue({ targetSumPct: 100, items: [{ assetId: 1, targetPct: 100 }] }),
     };
-    const service = new VidaPortfolioService({ resolveUserId: async () => 5 } as any, investments, exposure);
+    const service = new VidaPortfolioService(prisma, { resolveUserId: async () => 5 } as any, investments, exposure);
     const p = await service.portfolio();
-    expect(p.assets[0]).toMatchObject({ id: 1, monthProfit: 20, valuedAt: '2026-02-28', holdings: [] });
+    expect(p.assets[0]).toMatchObject({ id: 1, monthProfit: 20, valuedAt: '2026-02-28', holdings: [{ name: 'Empresa', pct: 4.57 }] });
     expect(p.assets[0].series.at(-1)).toMatchObject({ value: 3000, put: 3010 });
     expect(p.flows).toEqual([{ day: '2026-01-10', amount: 1000 }, { day: '2026-02-05', amount: 505 }]);
     expect(p.operations.map((o) => o.id)).toEqual([1]);

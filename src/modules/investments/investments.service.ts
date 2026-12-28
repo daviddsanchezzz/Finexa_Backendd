@@ -1247,6 +1247,23 @@ async createValuationsBatch(userId: number, dto: CreateInvestmentValuationsBatch
     return { asOf: asOf.toISOString(), points };
   }
 
+  /** La serie de la cartera y la de cada activo (en su moneda) con una sola lectura de operaciones y valoraciones. */
+  async getPortfolioAndAssetSeries(userId: number, asOf = new Date()) {
+    const { points, inputs } = await this.getPortfolioPerformanceData(userId, asOf);
+    const assets = new Map(
+      inputs.assets.map((asset) => [
+        asset.id,
+        buildPortfolioPerformanceSeries({
+          assets: [asset],
+          operations: inputs.operations.filter((o) => o.assetId === asset.id),
+          valuations: inputs.valuations.filter((v) => v.assetId === asset.id),
+          asOf,
+        }).points,
+      ]),
+    );
+    return { points, assets };
+  }
+
 // =============================
 // Operaciones (movimientos de inversión)
 // =============================
