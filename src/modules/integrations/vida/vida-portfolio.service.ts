@@ -34,8 +34,8 @@ export class VidaPortfolioService {
       this.investments.listArchivedAssets(userId),
     ]);
     const live = summary.assets as any[];
-    const [holdings, closed] = await Promise.all([
-      this.holdingsOf(live.map((a) => a.id)),
+    const [inside, closed] = await Promise.all([
+      this.insideOf(live.map((a) => a.id)),
       Promise.all(archived.map((a) => this.investments.getAssetSummary(userId, a.id))),
     ]);
     const names = new Set([...live, ...archived].map((a) => a.id));
@@ -72,7 +72,8 @@ export class VidaPortfolioService {
           ytdProfit: round(a.ytdProfit * rate),
           valuedAt: day(a.lastValuationDate),
           series: thinPoints(timeline.assets.get(a.id) ?? []).map((p) => ({ day: p.date, value: round(p.equity * rate), put: round(p.netContributions * rate), twr: round(p.twr, 5) })),
-          holdings: holdings.get(a.id) ?? [],
+          months: monthsOf(timeline.assets.get(a.id) ?? []).map((m) => ({ month: m.month, value: round(m.value * rate), flow: round(m.flow * rate), profit: round(m.profit * rate), returnPct: m.returnPct == null ? null : round(m.returnPct) })),
+          ...(inside.get(a.id) ?? { holdings: [], sectors: [], countries: [] }),
         };
       }),
       closed: closed.map((a) => ({ id: a.id, name: a.abbreviation || a.name, put: round(a.totalContributed), got: round(a.totalWithdrawn), pnl: round(a.pnl), currency: a.currency })),
@@ -101,18 +102,35 @@ export class VidaPortfolioService {
     };
   }
 
-  /** Las mayores posiciones de cada fondo, todas de una vez. Las antiguas solo están en los metadatos. */
-  private async holdingsOf(ids: number[]) {
-    const [rows, metas] = await Promise.all([
-      this.prisma.investmentAssetHolding.findMany({ where: { assetId: { in: ids } }, orderBy: { sortOrder: 'asc' } }),
-      this.prisma.assetMetadata.findMany({ where: { assetId: { in: ids } }, select: { assetId: true, topHoldingsJson: true } }),
+  /** Empresas, sectores y países de cada fondo, todo de una vez. Los antiguos solo están en los metadatos. */
+  private async insideOf(ids: number[]) {
+    const where = { assetId: { in: ids } };
+    const [holdings, sectors, regions, metas] = await Promise.all([
+      this.prisma.investmentAssetHolding.findMany({ where, orderBy: { sortOrder: 'asc' } }),
+      this.prisma.investmentAssetSector.findMany({ where, orderBy: { pct: 'desc' } }),
+      this.prisma.investmentAssetRegion.findMany({ where, orderBy: { pct: 'desc' } }),
+      this.prisma.assetMetadata.findMany({ where, select: { assetId: true, topHoldingsJson: true, sectorsJson: true, countriesJson: true } }),
     ]);
+    const pairs = (json: unknown) =>
+      Object.entries((json && typeof json === 'object' ? json : {}) as Record<string, number>)
+        .map(([name, pct]) => ({ name, pct: round(pct) }))
+        .sort((a, b) => b.pct - a.pct);
     return new Map(
       ids.map((id) => {
-        const own: any[] = rows.filter((r) => r.assetId === id);
-        const old = metas.find((m) => m.assetId === id)?.topHoldingsJson;
-        const list = own.length ? own : Array.isArray(old) ? (old as any[]) : [];
-        return [id, list.slice(0, 10).map((h) => ({ name: String(h.name), pct: round(h.weight) }))] as const;
+        const meta = metas.find((m) => m.assetId === id);
+        const mine = <T extends { assetId: number }>(rows: T[]) => rows.filter((x) => x.assetId === id);
+        const own: any[] = mine(holdings);
+        const list = own.length ? own : Array.isArray(meta?.topHoldingsJson) ? (meta.topHoldingsJson as any[]) : [];
+        const s = mine(sectors).map((x) => ({ name: x.sector, pct: round(x.pct) }));
+        const c = mine(regions).map((x) => ({ name: x.country, pct: round(x.pct) }));
+        return [
+          id,
+          {
+            holdings: list.slice(0, 10).map((h) => ({ name: String(h.name), pct: round(h.weight) })),
+            sectors: (s.length ? s : pairs(meta?.sectorsJson)).slice(0, 15),
+            countries: (c.length ? c : pairs(meta?.countriesJson)).slice(0, 15),
+          },
+        ] as const;
       }),
     );
   }

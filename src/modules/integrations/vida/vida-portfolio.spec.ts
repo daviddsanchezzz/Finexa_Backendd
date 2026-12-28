@@ -49,7 +49,9 @@ describe('cartera para miVida', () => {
     };
     const prisma: any = {
       investmentAssetHolding: { findMany: async () => [] },
-      assetMetadata: { findMany: async () => [{ assetId: 1, topHoldingsJson: [{ name: 'Empresa', weight: 4.567 }] }] },
+      investmentAssetSector: { findMany: async () => [{ assetId: 1, sector: 'Energy', pct: 40 }] },
+      investmentAssetRegion: { findMany: async () => [] },
+      assetMetadata: { findMany: async () => [{ assetId: 1, topHoldingsJson: [{ name: 'Empresa', weight: 4.567 }], sectorsJson: { Otro: 9 }, countriesJson: { Japan: 10, Spain: 30 } }] },
     };
     const exposure: any = {
       getExposure: async () => ({ countries: [{ name: 'Japan', value: 1, percentage: 12.345 }], sectors: [], indirectHoldings: [] }),
@@ -58,8 +60,9 @@ describe('cartera para miVida', () => {
     };
     const service = new VidaPortfolioService(prisma, { resolveUserId: async () => 5 } as any, investments, exposure);
     const p = await service.portfolio();
-    expect(p.assets[0]).toMatchObject({ id: 1, monthProfit: 20, valuedAt: '2026-02-28', holdings: [{ name: 'Empresa', pct: 4.57 }] });
+    expect(p.assets[0]).toMatchObject({ id: 1, monthProfit: 20, valuedAt: '2026-02-28', holdings: [{ name: 'Empresa', pct: 4.57 }], sectors: [{ name: 'Energy', pct: 40 }], countries: [{ name: 'Spain', pct: 30 }, { name: 'Japan', pct: 10 }] });
     expect(p.assets[0].series.at(-1)).toMatchObject({ value: 3000, put: 3010 });
+    expect(p.assets[0].months[0]).toEqual({ month: '2026-01', value: 2200, flow: 2000, profit: 200, returnPct: 10 });
     expect(p.flows).toEqual([{ day: '2026-01-10', amount: 1000 }, { day: '2026-02-05', amount: 505 }]);
     expect(p.operations.map((o) => o.id)).toEqual([1]);
     expect(JSON.stringify(p)).not.toContain('privado');
