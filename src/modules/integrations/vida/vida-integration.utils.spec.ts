@@ -1,4 +1,5 @@
 import { currentMonthKey, monthRange, pctChange, previousMonthKey, summarizeMonth, SummaryRow } from './vida-integration.utils';
+import { tripCategoryOf } from './vida-integration.utils';
 
 const row = (p: Partial<SummaryRow> & { date: string }): SummaryRow => ({
   type: 'expense',
@@ -71,5 +72,15 @@ describe('summarizeMonth', () => {
     const e = summarizeMonth([], range);
     expect(e.totals).toEqual({ income: 0, expenses: 0, investment: 0, balance: 0, savingsRate: 0 });
     expect(e.byCategory).toEqual([]);
+  });
+});
+
+describe('tripCategoryOf', () => {
+  const item = (transactionId: number, metadata: unknown) => ({ transactionId, metadata });
+  it('lee la categoría del gasto enlazado y calla si está sin clasificar', () => {
+    expect(tripCategoryOf({ id: 1, planItems: [item(1, { expenseCategory: 'transport_local' })] })).toBe('transport_local');
+    expect(tripCategoryOf({ id: 1, planItems: [item(1, { expenseCategory: 'other', pending: true })] })).toBeNull();
+    expect(tripCategoryOf({ id: 1, planItems: [] })).toBeNull();
+    expect(tripCategoryOf({ id: 1 })).toBeNull();
   });
 });

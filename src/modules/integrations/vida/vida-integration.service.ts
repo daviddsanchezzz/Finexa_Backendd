@@ -15,6 +15,7 @@ import {
   round2,
   summarizeMonth,
   SummaryRow,
+  tripCategoryOf,
 } from './vida-integration.utils';
 
 const num = (v: unknown): number => (v == null ? 0 : Number(v));
@@ -35,6 +36,7 @@ const TX_SELECT = {
   wallet: { select: { id: true, name: true, emoji: true } },
   fromWallet: { select: { id: true, name: true, emoji: true } },
   toWallet: { select: { id: true, name: true, emoji: true, kind: true, active: true } },
+  planItems: { select: { transactionId: true, metadata: true } },
 } as const;
 
 /**
@@ -177,6 +179,7 @@ export class VidaIntegrationService {
         from: t.fromWallet ?? null,
         to: t.toWallet ? { id: t.toWallet.id, name: t.toWallet.name, emoji: t.toWallet.emoji } : null,
         isInvestment: t.investmentAssetId != null,
+        tripCategory: tripCategoryOf(t),
       })),
     };
   }

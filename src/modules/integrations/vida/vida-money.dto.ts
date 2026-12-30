@@ -11,4 +11,6 @@ export class VidaMovementDto {
   @IsOptional() @IsInt() toWalletId?: number | null;
   @IsOptional() @IsInt() categoryId?: number | null;
   @IsOptional() @IsInt() subcategoryId?: number | null;
+  /** Solo si la subcategoría es de un viaje. Sin esto, al corregir se queda como estaba. */
+  @IsOptional() @IsIn(['accommodation', 'transport_local', 'food', 'activities', 'leisure', 'shopping', 'other']) tripExpenseCategory?: string;
 }

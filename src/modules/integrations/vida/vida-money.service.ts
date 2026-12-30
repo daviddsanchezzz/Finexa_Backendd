@@ -66,7 +66,7 @@ export class VidaMoneyService {
         where: { OR: [{ userId }, { userId: null }], active: true },
         select: {
           id: true, name: true, type: true, emoji: true,
-          subcategories: { where: { active: true }, select: { id: true, name: true, emoji: true }, orderBy: [{ position: 'asc' }, { name: 'asc' }] },
+          subcategories: { where: { active: true }, select: { id: true, name: true, emoji: true, tripId: true }, orderBy: [{ position: 'asc' }, { name: 'asc' }] },
         },
         orderBy: [{ position: 'asc' }, { name: 'asc' }],
       }),
@@ -74,7 +74,7 @@ export class VidaMoneyService {
     const base = user?.currency ?? 'EUR';
     return {
       wallets: wallets.map((w) => ({ id: w.id, name: w.name, emoji: w.emoji, kind: String(w.kind), usable: String(w.kind) !== 'investment' && w.currency === base })),
-      categories: categories.map(({ subcategories, ...c }) => ({ ...c, subs: subcategories })),
+      categories: categories.map(({ subcategories, ...c }) => ({ ...c, subs: subcategories.map(({ tripId, ...sub }) => ({ ...sub, trip: tripId != null })) })),
     };
   }
 
@@ -110,6 +110,7 @@ export class VidaMoneyService {
       toWalletId: transfer ? dto.toWalletId : null,
       categoryId: transfer ? null : dto.categoryId,
       subcategoryId: transfer ? null : (dto.subcategoryId ?? null),
+      ...(!transfer && dto.tripExpenseCategory ? { tripExpenseCategory: dto.tripExpenseCategory } : {}),
     };
   }
 

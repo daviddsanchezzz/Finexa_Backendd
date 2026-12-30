@@ -140,3 +140,10 @@ export function summarizeMonth(rows: SummaryRow[], range: MonthRange, zone: stri
     daily: daily.map((d) => ({ ...d, income: round2(d.income), expenses: round2(d.expenses) })),
   };
 }
+
+/** La categoría del gasto dentro de un viaje («Transporte»…), como la enseña la app. Vacía si aún no se ha clasificado. */
+export function tripCategoryOf(t: { id: number; planItems?: { transactionId: number | null; metadata: unknown }[] }): string | null {
+  const item = t.planItems?.find((p) => p.transactionId === t.id) ?? t.planItems?.[0];
+  const meta = item?.metadata as { expenseCategory?: string; pending?: boolean } | null | undefined;
+  return meta && !meta.pending ? (meta.expenseCategory ?? null) : null;
+}
